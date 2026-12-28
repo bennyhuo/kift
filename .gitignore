@@ -1,0 +1,28 @@
+/.gradle/
+/.intellijPlatform/
+/.kotlin/
+/build/
+/.idea/
+*.iml
+/out/
+/local.properties
+.DS_Store
+
+# Sample project build & IDE outputs
+sample/.gradle/
+sample/.idea/
+sample/.kift/
+sample/.kotlin/
+sample/local.properties
+sample/build/
+sample/shared/build/
+sample/iosApp/**/xcuserdata/
+sample/iosApp/.kift/
+sample/applePackages/KiftDesignKit/.build/
+sample/applePackages/KiftDesignKit/.swiftpm/
+
+# IDE test driver build outputs
+ide-driver/build/
+ide-driver/.gradle/
+ide-driver/.intellijPlatform/
+

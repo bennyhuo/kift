@@ -1,0 +1,4 @@
+language = Objective-C
+package = com.bennyhuo.kift.sample.nativebridge
+headers = KiftTelemetryBridge.h
+headerFilter = KiftTelemetryBridge.h

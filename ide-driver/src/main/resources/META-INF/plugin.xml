@@ -1,0 +1,24 @@
+<idea-plugin>
+  <id>com.bennyhuo.kift.driver</id>
+  <name>Kift IDE Test Driver (Test Only)</name>
+  <vendor>Benny Huo</vendor>
+  <version>0.1.0</version>
+  <idea-version since-build="262" until-build="263.*"/>
+  <depends>com.intellij.modules.platform</depends>
+  <depends>org.jetbrains.kotlin</depends>
+  <depends>com.bennyhuo.kift</depends>
+  <dependencies>
+    <plugin id="intellij.testRunner.plugin"/>
+    <module name="intellij.platform.smRunner"/>
+    <module name="intellij.platform.testRunner"/>
+  </dependencies>
+
+  <applicationListeners>
+    <listener class="com.bennyhuo.kift.driver.KiftIdeDriverBootstrap"
+              topic="com.intellij.ide.AppLifecycleListener"/>
+  </applicationListeners>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <postStartupActivity implementation="com.bennyhuo.kift.driver.KiftIdeDriverProjectActivity"/>
+  </extensions>
+</idea-plugin>

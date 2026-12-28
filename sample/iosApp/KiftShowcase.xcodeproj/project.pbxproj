@@ -1,0 +1,456 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B10000000000000000000001 /* KiftShowcaseApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* KiftShowcaseApp.swift */; };
+		B10000000000000000000002 /* ShowcaseViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* ShowcaseViewModel.swift */; };
+		B10000000000000000000003 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000003 /* ContentView.swift */; };
+		B10000000000000000000004 /* KiftTelemetryBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000006 /* KiftTelemetryBridge.m */; };
+		B10000000000000000000005 /* ObjCSnapshotFormatter.m in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000008 /* ObjCSnapshotFormatter.m */; };
+		B20000000000000000000001 /* ShowcaseEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000001 /* ShowcaseEngineTests.swift */; };
+		B20000000000000000000002 /* SwiftTestingShowcaseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000002 /* SwiftTestingShowcaseTests.swift */; };
+		B20000000000000000000003 /* ObjCBridgeTests.m in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000003 /* ObjCBridgeTests.m */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		C10000000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = P10000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = T10000000000000000000001;
+			remoteInfo = KiftShowcase;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		F10000000000000000000001 /* KiftShowcaseApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KiftShowcaseApp.swift; sourceTree = "<group>"; };
+		F10000000000000000000002 /* ShowcaseViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShowcaseViewModel.swift; sourceTree = "<group>"; };
+		F10000000000000000000003 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		F10000000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F10000000000000000000005 /* KiftTelemetryBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KiftTelemetryBridge.h; sourceTree = "<group>"; };
+		F10000000000000000000006 /* KiftTelemetryBridge.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = KiftTelemetryBridge.m; sourceTree = "<group>"; };
+		F10000000000000000000007 /* ObjCSnapshotFormatter.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ObjCSnapshotFormatter.h; sourceTree = "<group>"; };
+		F10000000000000000000008 /* ObjCSnapshotFormatter.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ObjCSnapshotFormatter.m; sourceTree = "<group>"; };
+		F10000000000000000000009 /* KiftShowcase-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "KiftShowcase-Bridging-Header.h"; sourceTree = "<group>"; };
+		F20000000000000000000001 /* ShowcaseEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShowcaseEngineTests.swift; sourceTree = "<group>"; };
+		F20000000000000000000002 /* SwiftTestingShowcaseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftTestingShowcaseTests.swift; sourceTree = "<group>"; };
+		F20000000000000000000003 /* ObjCBridgeTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ObjCBridgeTests.m; sourceTree = "<group>"; };
+		F20000000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F30000000000000000000001 /* KiftShowcase.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KiftShowcase.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F30000000000000000000002 /* KiftShowcaseTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KiftShowcaseTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		F40000000000000000000001 /* AllTests.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = text; path = AllTests.xctestplan; sourceTree = "<group>"; };
+		F40000000000000000000002 /* SmokeTests.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = text; path = SmokeTests.xctestplan; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		D10000000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D20000000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		G00000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				G10000000000000000000001 /* KiftShowcase */,
+				G10000000000000000000002 /* NativeBridge */,
+				G10000000000000000000003 /* KiftShowcaseTests */,
+				G10000000000000000000004 /* TestPlans */,
+				G20000000000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		G10000000000000000000001 /* KiftShowcase */ = {
+			isa = PBXGroup;
+			children = (
+				F10000000000000000000001 /* KiftShowcaseApp.swift */,
+				F10000000000000000000002 /* ShowcaseViewModel.swift */,
+				F10000000000000000000003 /* ContentView.swift */,
+				F10000000000000000000009 /* KiftShowcase-Bridging-Header.h */,
+				F10000000000000000000004 /* Info.plist */,
+			);
+			path = KiftShowcase;
+			sourceTree = "<group>";
+		};
+		G10000000000000000000002 /* NativeBridge */ = {
+			isa = PBXGroup;
+			children = (
+				F10000000000000000000005 /* KiftTelemetryBridge.h */,
+				F10000000000000000000006 /* KiftTelemetryBridge.m */,
+				F10000000000000000000007 /* ObjCSnapshotFormatter.h */,
+				F10000000000000000000008 /* ObjCSnapshotFormatter.m */,
+			);
+			path = NativeBridge;
+			sourceTree = "<group>";
+		};
+		G10000000000000000000003 /* KiftShowcaseTests */ = {
+			isa = PBXGroup;
+			children = (
+				F20000000000000000000001 /* ShowcaseEngineTests.swift */,
+				F20000000000000000000002 /* SwiftTestingShowcaseTests.swift */,
+				F20000000000000000000003 /* ObjCBridgeTests.m */,
+				F20000000000000000000004 /* Info.plist */,
+			);
+			path = KiftShowcaseTests;
+			sourceTree = "<group>";
+		};
+		G10000000000000000000004 /* TestPlans */ = {
+			isa = PBXGroup;
+			children = (
+				F40000000000000000000001 /* AllTests.xctestplan */,
+				F40000000000000000000002 /* SmokeTests.xctestplan */,
+			);
+			path = TestPlans;
+			sourceTree = "<group>";
+		};
+		G20000000000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F30000000000000000000001 /* KiftShowcase.app */,
+				F30000000000000000000002 /* KiftShowcaseTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		T10000000000000000000001 /* KiftShowcase */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = L10000000000000000000002 /* Build configuration list for PBXNativeTarget "KiftShowcase" */;
+			buildPhases = (
+				S10000000000000000000001 /* Compile Kotlin Multiplatform Framework */,
+				E10000000000000000000001 /* Sources */,
+				D10000000000000000000001 /* Frameworks */,
+				R10000000000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KiftShowcase;
+			productName = KiftShowcase;
+			productReference = F30000000000000000000001 /* KiftShowcase.app */;
+			productType = "com.apple.product-type.application";
+		};
+		T20000000000000000000001 /* KiftShowcaseTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = L10000000000000000000003 /* Build configuration list for PBXNativeTarget "KiftShowcaseTests" */;
+			buildPhases = (
+				E20000000000000000000001 /* Sources */,
+				D20000000000000000000001 /* Frameworks */,
+				R20000000000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				X10000000000000000000001 /* PBXTargetDependency */,
+			);
+			name = KiftShowcaseTests;
+			productName = KiftShowcaseTests;
+			productReference = F30000000000000000000002 /* KiftShowcaseTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		P10000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					T20000000000000000000001 = {
+						TestTargetID = T10000000000000000000001;
+					};
+				};
+			};
+			buildConfigurationList = L10000000000000000000001 /* Build configuration list for PBXProject "KiftShowcase" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = G00000000000000000000001;
+			productRefGroup = G20000000000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				T10000000000000000000001 /* KiftShowcase */,
+				T20000000000000000000001 /* KiftShowcaseTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		R10000000000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		R20000000000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		S10000000000000000000001 /* Compile Kotlin Multiplatform Framework */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Compile Kotlin Multiplatform Framework";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -euo pipefail\nif [ \"YES\" = \"${OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED:-NO}\" ]; then\n  echo \"Skipping Gradle build because OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED=YES\"\n  exit 0\nfi\nFW_OUT=\"$SRCROOT/../shared/build/xcode-frameworks/$CONFIGURATION/$SDK_NAME/KiftShared.framework/KiftShared\"\nif [ \"${KIFT_SKIP_GRADLE_FRAMEWORK:-0}\" = \"1\" ] && [ -f \"$FW_OUT\" ]; then\n  echo \"Reusing existing KiftShared.framework\"\n  exit 0\nfi\nif [ -z \"${JAVA_HOME:-}\" ]; then\n  for candidate in \"$HOME/Applications/Android Studio.app/Contents/jbr/Contents/Home\" \"/Applications/Android Studio.app/Contents/jbr/Contents/Home\" \"$HOME/Applications/IntelliJ IDEA.app/Contents/jbr/Contents/Home\"; do\n    if [ -x \"$candidate/bin/java\" ]; then\n      export JAVA_HOME=\"$candidate\"\n      break\n    fi\n  done\nfi\ncd \"$SRCROOT/..\"\n./gradlew :shared:embedAndSignAppleFrameworkForXcode --console=plain\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		E10000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10000000000000000000001 /* KiftShowcaseApp.swift in Sources */,
+				B10000000000000000000002 /* ShowcaseViewModel.swift in Sources */,
+				B10000000000000000000003 /* ContentView.swift in Sources */,
+				B10000000000000000000004 /* KiftTelemetryBridge.m in Sources */,
+				B10000000000000000000005 /* ObjCSnapshotFormatter.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E20000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B20000000000000000000001 /* ShowcaseEngineTests.swift in Sources */,
+				B20000000000000000000002 /* SwiftTestingShowcaseTests.swift in Sources */,
+				B20000000000000000000003 /* ObjCBridgeTests.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		X10000000000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = T10000000000000000000001 /* KiftShowcase */;
+			targetProxy = C10000000000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		A10000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A10000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		A20000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/NativeBridge",
+				);
+				INFOPLIST_FILE = KiftShowcase/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-framework",
+					KiftShared,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.bennyhuo.kift.showcase;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_OBJC_BRIDGING_HEADER = "KiftShowcase/KiftShowcase-Bridging-Header.h";
+			};
+			name = Debug;
+		};
+		A20000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/NativeBridge",
+				);
+				INFOPLIST_FILE = KiftShowcase/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-framework",
+					KiftShared,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.bennyhuo.kift.showcase;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_OBJC_BRIDGING_HEADER = "KiftShowcase/KiftShowcase-Bridging-Header.h";
+			};
+			name = Release;
+		};
+		A30000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/NativeBridge",
+				);
+				INFOPLIST_FILE = KiftShowcaseTests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.bennyhuo.kift.showcase.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_OBJC_BRIDGING_HEADER = "KiftShowcase/KiftShowcase-Bridging-Header.h";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/KiftShowcase.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/KiftShowcase";
+			};
+			name = Debug;
+		};
+		A30000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/NativeBridge",
+				);
+				INFOPLIST_FILE = KiftShowcaseTests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.bennyhuo.kift.showcase.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_OBJC_BRIDGING_HEADER = "KiftShowcase/KiftShowcase-Bridging-Header.h";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/KiftShowcase.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/KiftShowcase";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		L10000000000000000000001 /* Build configuration list for PBXProject "KiftShowcase" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000000000000000000001 /* Debug */,
+				A10000000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		L10000000000000000000002 /* Build configuration list for PBXNativeTarget "KiftShowcase" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A20000000000000000000001 /* Debug */,
+				A20000000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		L10000000000000000000003 /* Build configuration list for PBXNativeTarget "KiftShowcaseTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A30000000000000000000001 /* Debug */,
+				A30000000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = P10000000000000000000001 /* Project object */;
+}

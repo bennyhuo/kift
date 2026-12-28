@@ -1,0 +1,27 @@
+{
+  "configurations" : [
+    {
+      "id" : "22222222-2222-2222-2222-222222222222",
+      "name" : "Smoke",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+
+  },
+  "testTargets" : [
+    {
+      "selectedTests" : [
+        "ShowcaseEngineTests"
+      ],
+      "target" : {
+        "containerPath" : "container:KiftShowcase.xcodeproj",
+        "identifier" : "T20000000000000000000001",
+        "name" : "KiftShowcaseTests"
+      }
+    }
+  ],
+  "version" : 1
+}
