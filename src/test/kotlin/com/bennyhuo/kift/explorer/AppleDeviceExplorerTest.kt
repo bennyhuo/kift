@@ -4,6 +4,7 @@ import com.bennyhuo.kift.run.AppleDeviceService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -37,6 +38,7 @@ class AppleDeviceExplorerTest {
             """.trimIndent()
         )
         assertFalse(BinaryPlistDecoder.isBinaryPlist(xmlPlist))
+        Assume.assumeTrue("macOS /usr/bin/plutil is required", Files.isExecutable(Path.of("/usr/bin/plutil")))
 
         val binaryPlist = root.resolve("PrefsBinary.plist")
         val conv = ProcessBuilder("/usr/bin/plutil", "-convert", "binary1", "-o", binaryPlist.toString(), xmlPlist.toString())

@@ -12,8 +12,8 @@ concurrency:
 
 jobs:
   build-and-test:
-    name: Build, Test & Verify Plugin
-    runs-on: ubuntu-latest
+    name: Build, Test & Verify Plugin (macOS + Xcode)
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

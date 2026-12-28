@@ -25,8 +25,8 @@ permissions:
 
 jobs:
   release:
-    name: Build, Verify & Publish to JetBrains Marketplace
-    runs-on: ubuntu-latest
+    name: Build, Verify & Publish to JetBrains Marketplace (macOS + Xcode)
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
