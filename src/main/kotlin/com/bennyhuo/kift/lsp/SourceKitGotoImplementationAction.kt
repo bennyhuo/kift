@@ -3,11 +3,8 @@ package com.bennyhuo.kift.lsp
 import com.bennyhuo.kift.bridge.CinteropReverseNavigation
 import com.bennyhuo.kift.bridge.KmpBridgeNavigation
 import com.intellij.codeInsight.CodeInsightActionHandler
-import com.intellij.codeInsight.CodeInsightBundle
-import com.intellij.codeInsight.navigation.CtrlMouseData
 import com.intellij.codeInsight.navigation.GotoTargetHandler
 import com.intellij.codeInsight.navigation.actions.GotoImplementationAction
-import com.intellij.codeInsight.navigation.targetPresentation
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.progress.ProgressManager
@@ -18,10 +15,9 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 
 /**
- * Overrides `GotoImplementation` (`Cmd+Option+B` / `Cmd+Option+Click`) for Swift and Objective-C
+ * Overrides `GotoImplementation` (`Cmd+Option+B`) for Swift and Objective-C
  * files handled by `sourcekit-lsp`, delegating all other languages to the platform handler.
  */
-@Suppress("UnstableApiUsage")
 class SourceKitGotoImplementationAction : GotoImplementationAction() {
 
     override fun getHandler(): CodeInsightActionHandler {
@@ -40,59 +36,6 @@ class SourceKitGotoImplementationAction : GotoImplementationAction() {
                 defaultHandler.invoke(project, editor, psiFile)
             }
         }
-    }
-
-    override fun getCtrlMouseData(editor: Editor, file: PsiFile, offset: Int): CtrlMouseData? {
-        val vf = file.virtualFile
-        val project = file.project
-        val hasLsp = vf != null && SourceKitLspNavigation.findRunningClient(project, vf) != null
-        val isHeader = CinteropReverseNavigation.isHeaderFile(vf)
-        if (vf == null || (!hasLsp && !isHeader)) {
-            return super.getCtrlMouseData(editor, file, offset)
-        }
-
-        val text = file.viewProvider.contents
-        val wordRange = SourceKitLspNavigation.identifierRangeAt(text, offset, false) ?: return null
-        val word = text.subSequence(wordRange.startOffset, wordRange.endOffset).toString()
-        if (SourceKitLspNavigation.isNonNavigableKeyword(word)) return null
-
-        val impls = if (hasLsp) SourceKitLspNavigation.queryImplementations(project, vf, text, offset) else emptyList()
-        val validImpls = impls.filter { it.targetFile != null && it.targetFile.isValid }
-        val kotlinImpls = if (isHeader) {
-            CinteropReverseNavigation.resolveObjCImplementationsToKotlin(file, offset)?.toList().orEmpty()
-        } else {
-            emptyList()
-        }
-        val total = validImpls.size + kotlinImpls.size
-        if (total == 0) return null
-
-        val ranges = listOf(wordRange)
-        if (total == 1 && validImpls.size == 1) {
-            val loc = validImpls.first()
-            val targetFile = loc.targetFile!!
-            val summary = SourceKitLspNavigation.extractDeclarationSummary(
-                targetFile, loc.zeroBasedLine, targetFile.name
-            )
-            val locationText = SourceKitLspNavigation.relativeLocationString(
-                project, targetFile, loc.zeroBasedLine
-            )
-            val symbol = SourceKitLspImplicitReferenceProvider.SourceKitNavigatableSymbol(
-                project, targetFile, loc.zeroBasedLine, loc.zeroBasedCol, -1, summary, locationText
-            )
-            return CtrlMouseData(ranges, true, symbol.computeDocumentationHint(), symbol)
-        }
-        if (total == 1 && kotlinImpls.size == 1) {
-            val pres = targetPresentation(kotlinImpls.first())
-            val hint = buildString {
-                append(pres.presentableText)
-                val location = pres.locationText
-                if (!location.isNullOrBlank()) {
-                    append(" (").append(location).append(')')
-                }
-            }
-            return CtrlMouseData(ranges, true, hint, null)
-        }
-        return CtrlMouseData(ranges, true, CodeInsightBundle.message("multiple.implementations.tooltip"), null)
     }
 
     private class SourceKitGotoImplementationHandler : GotoTargetHandler() {

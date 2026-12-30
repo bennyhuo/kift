@@ -13,7 +13,7 @@ import com.intellij.openapi.fileChooser.FileChooser
 import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.fileChooser.FileChooserFactory
 import com.intellij.openapi.fileChooser.FileSaverDescriptor
-import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAware
@@ -475,7 +475,7 @@ class AppleDeviceExplorerToolWindow : ToolWindowFactory, DumbAware {
                         val vf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(localPath)
                         if (vf != null) {
                             vf.refresh(false, false)
-                            FileEditorManager.getInstance(project).openFile(vf, true)
+                            OpenFileDescriptor(project, vf).navigate(true)
                             statusLabel.text = "Opened ${entry.relativePath}"
                         } else {
                             statusLabel.text = "Could not load ${localPath.fileName} into IDE."
@@ -591,7 +591,7 @@ class AppleDeviceExplorerToolWindow : ToolWindowFactory, DumbAware {
                     res.onSuccess { png ->
                         val vf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(png)
                         if (vf != null) {
-                            FileEditorManager.getInstance(project).openFile(vf, true)
+                            OpenFileDescriptor(project, vf).navigate(true)
                         }
                         statusLabel.text = "Saved screenshot: $png"
                     }.onFailure { err ->

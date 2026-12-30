@@ -106,7 +106,7 @@ tasks.withType<KotlinCompile>().configureEach {
     }
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_21)
-        freeCompilerArgs.addAll(listOf("-Xjsr305=strict"))
+        freeCompilerArgs.addAll(listOf("-Xjsr305=strict", "-jvm-default=no-compatibility"))
     }
 }
 
@@ -158,6 +158,7 @@ intellijPlatform {
                 FailureLevel.COMPATIBILITY_PROBLEMS,
                 FailureLevel.INVALID_PLUGIN,
                 FailureLevel.MISSING_DEPENDENCIES,
+                FailureLevel.INTERNAL_API_USAGES,
                 FailureLevel.OVERRIDE_ONLY_API_USAGES,
                 FailureLevel.NON_EXTENDABLE_API_USAGES,
             )

@@ -33,7 +33,7 @@ object AppleWorkspaceModules {
             val manager = ModuleManager.getInstance(project)
             for ((entryPath, moduleName) in knownModules) {
                 if (entryPath !in activeEntries) {
-                    manager.findModuleByName(moduleName)?.let { disposeModuleAndIml(manager, it) }
+                    manager.findModuleByName(moduleName)?.let { disposeModuleAndIml(project, manager, it) }
                 }
             }
             for (snapshot in snapshots) {
@@ -52,7 +52,7 @@ object AppleWorkspaceModules {
         if (moduleName.isNullOrEmpty()) return
         WriteAction.run<RuntimeException> {
             val manager = ModuleManager.getInstance(project)
-            manager.findModuleByName(moduleName)?.let { disposeModuleAndIml(manager, it) }
+            manager.findModuleByName(moduleName)?.let { disposeModuleAndIml(project, manager, it) }
         }
     }
 
@@ -126,7 +126,7 @@ object AppleWorkspaceModules {
         }
 
         if (desiredRoots.isEmpty()) {
-            if (existing != null) disposeModuleAndIml(manager, existing)
+            if (existing != null) disposeModuleAndIml(project, manager, existing)
             return null
         }
 
@@ -149,7 +149,7 @@ object AppleWorkspaceModules {
             }
             module.name
         } catch (failure: RuntimeException) {
-            if (created) disposeModuleAndIml(manager, module)
+            if (created) disposeModuleAndIml(project, manager, module)
             throw failure
         }
     }
@@ -187,18 +187,15 @@ object AppleWorkspaceModules {
         return true
     }
 
-    private fun disposeModuleAndIml(manager: ModuleManager, module: Module) {
-        val imlPath = module.moduleFilePath
+    private fun disposeModuleAndIml(project: Project, manager: ModuleManager, module: Module) {
+        val moduleName = module.name
         manager.disposeModule(module)
-        if (imlPath.isNotEmpty()) {
-            try {
-                val file = Path.of(imlPath)
-                if (file.parent?.fileName?.toString() == ".idea") {
-                    Files.deleteIfExists(file)
-                }
-            } catch (_: IOException) {
-                // Best-effort cleanup of companion .iml file.
-            }
+        val basePath = project.basePath ?: return
+        try {
+            val file = Path.of(basePath).resolve(".idea").resolve("$moduleName.iml")
+            Files.deleteIfExists(file)
+        } catch (_: IOException) {
+            // Best-effort cleanup of companion .iml file.
         }
     }
 

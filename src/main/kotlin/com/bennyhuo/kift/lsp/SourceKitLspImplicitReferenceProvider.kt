@@ -4,13 +4,13 @@ import com.bennyhuo.kift.bridge.CinteropReverseNavigation
 import com.bennyhuo.kift.bridge.KmpBridgeNavigation
 import com.bennyhuo.kift.bridge.SourceScanner
 import com.bennyhuo.kift.workspace.AppleWorkspaceModel
-import com.intellij.codeInsight.navigation.targetPresentation
 import com.intellij.injected.editor.VirtualFileWindow
 import com.intellij.model.Pointer
 import com.intellij.model.Symbol
 import com.intellij.model.psi.ImplicitReferenceProvider
 import com.intellij.model.psi.PsiSymbolReference
 import com.intellij.navigation.NavigatableSymbol
+import com.intellij.navigation.NavigationItem
 import com.intellij.navigation.SymbolNavigationService
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.editor.Document
@@ -25,6 +25,7 @@ import com.intellij.platform.backend.navigation.NavigationTarget
 import com.intellij.platform.backend.presentation.TargetPresentation
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
+import com.intellij.psi.PsiNamedElement
 import com.intellij.psi.SmartPointerManager
 import com.intellij.psi.SmartPsiElementPointer
 import org.eclipse.lsp4j.Position
@@ -218,10 +219,37 @@ class SourceKitLspImplicitReferenceProvider : ImplicitReferenceProvider {
         }
         if (elem.isPhysical) {
             val ptr = SmartPointerManager.getInstance(project).createSmartPsiElementPointer(elem)
-            val presentation = targetPresentation(elem)
+            val presentation = buildPsiTargetPresentation(project, elem)
             return PsiElementNavigatableSymbol(ptr, presentation)
         }
         return null
+    }
+
+    private fun buildPsiTargetPresentation(project: Project, elem: PsiElement): TargetPresentation {
+        val navPres = (elem as? NavigationItem)?.presentation
+        val targetVf = elem.containingFile?.virtualFile
+        val name = navPres?.presentableText
+            ?: (elem as? PsiNamedElement)?.name
+            ?: targetVf?.name
+            ?: elem.text.lines().firstOrNull()?.take(80).orEmpty().ifBlank { "Symbol" }
+        val icon = navPres?.getIcon(false) ?: elem.getIcon(0) ?: targetVf?.fileType?.icon
+        val location = navPres?.locationString ?: targetVf?.let { vf ->
+            val doc = FileDocumentManager.getInstance().getDocument(vf)
+            val line = if (doc != null && doc.textLength > 0) {
+                doc.getLineNumber(elem.textOffset.coerceIn(0, doc.textLength))
+            } else {
+                0
+            }
+            SourceKitLspNavigation.relativeLocationString(project, vf, line)
+        }
+        return TargetPresentation.builder(name)
+            .icon(icon)
+            .apply {
+                if (!location.isNullOrBlank()) {
+                    locationText(location, targetVf?.fileType?.icon)
+                }
+            }
+            .presentation()
     }
 
     private class SourceKitSymbolReference(

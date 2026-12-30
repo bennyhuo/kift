@@ -13,7 +13,6 @@ import com.intellij.openapi.fileTypes.UnknownFileType
 import com.intellij.openapi.fileTypes.impl.FileTypeOverrider
 import com.intellij.openapi.util.IconLoader
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.openapi.vfs.VirtualFileWithAssignedFileType
 import javax.swing.Icon
 
 private val SWIFT_LANGUAGE = object : Language("KiftSwift") {
@@ -68,9 +67,6 @@ object SwiftFileType : LanguageFileType(SWIFT_LANGUAGE) {
     class Fallback : FileTypeOverrider {
         override fun getOverriddenFileType(file: VirtualFile): FileType? {
             if (file.isDirectory || !supportsFallbackExtension(file.extension)) return null
-            if (file is VirtualFileWithAssignedFileType && file.assignedFileType != null) {
-                return null
-            }
             val association = FileTypeRegistry.getInstance().getFileTypeByFileName(file.nameSequence)
             if (association !== UnknownFileType.INSTANCE) return null
             return INSTANCE

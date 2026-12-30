@@ -3,8 +3,12 @@ package com.bennyhuo.kift.run
 import com.intellij.build.BuildViewManager
 import com.intellij.build.DefaultBuildDescriptor
 import com.intellij.build.FilePosition
-import com.intellij.build.events.BuildEvents
+import com.intellij.build.events.FinishBuildEvent
+import com.intellij.build.events.FinishEvent
 import com.intellij.build.events.MessageEvent
+import com.intellij.build.events.OutputBuildEvent
+import com.intellij.build.events.StartBuildEvent
+import com.intellij.build.events.StartEvent
 import com.intellij.build.events.impl.FailureResultImpl
 import com.intellij.build.events.impl.SuccessResultImpl
 import com.intellij.build.process.BuildProcessHandler
@@ -27,7 +31,6 @@ class XcodeBuildReporter(
 ) {
     private val buildId = Any()
     private val viewManager = project.getService(BuildViewManager::class.java)
-    private val buildEvents = BuildEvents.getInstance()
     private val processHandler = CancellableBuildProcessHandler(title, onCancel)
     private val finished = AtomicBoolean(false)
     private val nodeParents = ConcurrentHashMap<String, Any>()
@@ -48,7 +51,7 @@ class XcodeBuildReporter(
                 }
                 viewManager?.onEvent(
                     buildId,
-                    buildEvents.start(nodeId, title)
+                    StartEvent.builder(nodeId, title)
                         .withParentId(resolvedParent)
                         .withTime(now)
                         .build()
@@ -60,7 +63,7 @@ class XcodeBuildReporter(
                 val resolvedParent = nodeParents.remove(nodeId) ?: buildId
                 viewManager?.onEvent(
                     buildId,
-                    buildEvents.finish(
+                    FinishEvent.builder(
                         nodeId,
                         title,
                         if (success) SuccessResultImpl() else FailureResultImpl()
@@ -84,7 +87,7 @@ class XcodeBuildReporter(
                 touchNodeTime(parentId)
                 viewManager?.onEvent(
                     buildId,
-                    buildEvents.message(message, toMessageKind(kind))
+                    MessageEvent.builder(message, toMessageKind(kind))
                         .withFilePosition(FilePosition(file, lineZeroBased, columnZeroBased))
                         .withParentId(resolveParentId(parentId))
                         .withGroup(group)
@@ -103,7 +106,7 @@ class XcodeBuildReporter(
                 touchNodeTime(parentId)
                 viewManager?.onEvent(
                     buildId,
-                    buildEvents.message(message, toMessageKind(kind))
+                    MessageEvent.builder(message, toMessageKind(kind))
                         .withParentId(resolveParentId(parentId))
                         .withGroup(group)
                         .withDescription(detail)
@@ -124,7 +127,7 @@ class XcodeBuildReporter(
             isAutoFocusContent = true
             withProcessHandler(processHandler, null)
         }
-        viewManager?.onEvent(buildId, buildEvents.startBuild(initialMessage, descriptor).build())
+        viewManager?.onEvent(buildId, StartBuildEvent.builder(initialMessage, descriptor).build())
     }
 
     fun startPhase(phaseId: String, phaseTitle: String) {
@@ -135,7 +138,7 @@ class XcodeBuildReporter(
         nodeLastTimeMs[phaseId] = now
         viewManager?.onEvent(
             buildId,
-            buildEvents.start(phaseId, phaseTitle)
+            StartEvent.builder(phaseId, phaseTitle)
                 .withParentId(buildId)
                 .withTime(now)
                 .build()
@@ -148,7 +151,7 @@ class XcodeBuildReporter(
         val parent = nodeParents.remove(phaseId) ?: buildId
         viewManager?.onEvent(
             buildId,
-            buildEvents.finish(phaseId, phaseTitle, if (success) SuccessResultImpl() else FailureResultImpl())
+            FinishEvent.builder(phaseId, phaseTitle, if (success) SuccessResultImpl() else FailureResultImpl())
                 .withParentId(parent)
                 .withTime(finishTime)
                 .build()
@@ -163,7 +166,7 @@ class XcodeBuildReporter(
         touchNodeTime(parentId)
         viewManager?.onEvent(
             buildId,
-            buildEvents.message(message, MessageEvent.Kind.ERROR)
+            MessageEvent.builder(message, MessageEvent.Kind.ERROR)
                 .withParentId(resolveParentId(parentId))
                 .withGroup(group)
                 .withDescription(detail)
@@ -179,7 +182,7 @@ class XcodeBuildReporter(
         }
         viewManager?.onEvent(
             buildId,
-            buildEvents.finishBuild(buildId, summaryMessage, if (success) SuccessResultImpl() else FailureResultImpl())
+            FinishBuildEvent.builder(buildId, summaryMessage, if (success) SuccessResultImpl() else FailureResultImpl())
                 .withTime(System.currentTimeMillis())
                 .build()
         )
@@ -192,7 +195,7 @@ class XcodeBuildReporter(
         for (targetParent in resolveOutputTargets(parentId, buildId, nodeParents)) {
             viewManager?.onEvent(
                 buildId,
-                buildEvents.output(text)
+                OutputBuildEvent.builder(text)
                     .withParentId(targetParent)
                     .withOutputType(outputType)
                     .build()
