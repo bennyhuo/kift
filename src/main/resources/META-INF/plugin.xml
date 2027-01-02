@@ -2,7 +2,7 @@
   <id>com.bennyhuo.kift</id>
   <name>Kift</name>
   <vendor url="https://github.com/bennyhuo">Benny Huo</vendor>
-  <version>1.0.1</version>
+  <version>1.0.2</version>
   <idea-version since-build="262" until-build="263.*"/>
   <depends>com.intellij.modules.platform</depends>
   <depends>com.intellij.modules.lsp</depends>
@@ -115,6 +115,13 @@
   ]]></description>
 
   <change-notes><![CDATA[
+    <h3>1.0.2</h3>
+    <ul>
+      <li>Added <b>Run Without Building</b> and <b>Debug Without Building</b> executors for Xcode App configurations with build-settings caching to relaunch existing <code>.app</code> bundles immediately.</li>
+      <li>Fixed Debug toolbar sessions remaining in Loading state without a Stop button during <code>xcodebuild</code>; stopping now immediately terminates active build, install, and launch processes.</li>
+      <li>Fixed <b>Kotlin/Native Memory Layout Inspector</b> icon crash (<code>AllIcons.Debugger.MemoryView.Active</code>), modal EDT render starvation, and hardened <code>kmp_kotlin_lldb.py</code> for objects without <code>ExtendedTypeInfo</code>, non-UTF-8 strings, and safe single-step JIT evaluation.</li>
+      <li>Added SourceKit-LSP Find Usages integration for Swift/Objective-C symbols.</li>
+    </ul>
     <h3>1.0.1</h3>
     <ul>
       <li>Replaced all IntelliJ Platform internal and deprecated API usages with public APIs for full JetBrains Marketplace compliance across Android Studio 2026.2+ and IntelliJ IDEA 2026.3.</li>
