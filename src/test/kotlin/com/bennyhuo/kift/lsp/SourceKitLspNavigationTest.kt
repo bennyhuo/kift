@@ -1,6 +1,8 @@
 package com.bennyhuo.kift.lsp
 
 import com.intellij.openapi.util.TextRange
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -218,5 +220,28 @@ class SourceKitLspNavigationTest {
             listOf(localImpl, shadowIos),
             SourceKitLspNavigation.preferRealSourceLocations(listOf(shadowSim, localImpl, shadowIos))
         )
+    }
+
+    @Test
+    fun resolveUsageRangeExpandsZeroWidthLspReferenceRangesToIdentifier() {
+        val swift = """
+            func useFeature() -> Any {
+                return FeatureRegistry<SafeMapKey>.sortedSetSafeMap
+            }
+        """.trimIndent() + "\n"
+        val startCol = swift.lines()[1].indexOf("sortedSetSafeMap")
+        val zeroWidthRange = Range(Position(1, startCol), Position(1, startCol))
+        val resolvedZeroWidth = SourceKitLspNavigation.resolveUsageRange(swift, zeroWidthRange, 1, startCol)
+        assertEquals("sortedSetSafeMap", resolvedZeroWidth.substring(swift))
+
+        val explicitRange = Range(Position(1, startCol), Position(1, startCol + 6))
+        val resolvedExplicit = SourceKitLspNavigation.resolveUsageRange(swift, explicitRange, 1, startCol)
+        assertEquals("sorted", resolvedExplicit.substring(swift))
+
+        val nonIdentifierRange = Range(Position(0, 0), Position(0, 0))
+        val resolvedPunct = SourceKitLspNavigation.resolveUsageRange("()", nonIdentifierRange, 0, 0)
+        assertEquals("(", resolvedPunct.substring("()"))
+
+        assertEquals(TextRange.EMPTY_RANGE, SourceKitLspNavigation.resolveUsageRange("", null, 0, 0))
     }
 }

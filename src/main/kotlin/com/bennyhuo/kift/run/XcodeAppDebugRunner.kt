@@ -2,6 +2,7 @@ package com.bennyhuo.kift.run
 
 import com.bennyhuo.kift.debug.LldbDapConfigBuilder
 import com.bennyhuo.kift.debug.LldbDapDebugProcess
+import com.bennyhuo.kift.debug.PreparedDebugTarget
 import com.bennyhuo.kift.lsp.CompileCommandsGenerator
 import com.google.gson.JsonParser
 import com.intellij.execution.ExecutionException
@@ -9,8 +10,10 @@ import com.intellij.execution.configurations.RunProfile
 import com.intellij.execution.configurations.RunProfileState
 import com.intellij.execution.configurations.RunnerSettings
 import com.intellij.execution.executors.DefaultDebugExecutor
+import com.intellij.execution.process.ProcessOutputTypes
 import com.intellij.execution.runners.AsyncProgramRunner
 import com.intellij.execution.runners.ExecutionEnvironment
+import com.intellij.execution.ui.ConsoleViewContentType
 import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -21,8 +24,8 @@ import com.intellij.xdebugger.XDebugProcess
 import com.intellij.xdebugger.XDebugProcessStarter
 import com.intellij.xdebugger.XDebugSession
 import com.intellij.xdebugger.XDebuggerManager
-import org.jetbrains.concurrency.AsyncPromise
 import org.jetbrains.concurrency.Promise
+import org.jetbrains.concurrency.resolvedPromise
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
@@ -37,7 +40,8 @@ class XcodeAppDebugRunner : AsyncProgramRunner<RunnerSettings>() {
     override fun getRunnerId(): String = "KiftXcodeAppDebugRunner"
 
     override fun canRun(executorId: String, profile: RunProfile): Boolean =
-        executorId == DefaultDebugExecutor.EXECUTOR_ID && profile is XcodeAppRunConfiguration
+        (executorId == DefaultDebugExecutor.EXECUTOR_ID || executorId == XcodeDebugWithoutBuildExecutor.EXECUTOR_ID) &&
+            profile is XcodeAppRunConfiguration
 
     override fun execute(environment: ExecutionEnvironment, state: RunProfileState): Promise<RunContentDescriptor?> {
         FileDocumentManager.getInstance().saveAllDocuments()
@@ -58,32 +62,140 @@ class XcodeAppDebugRunner : AsyncProgramRunner<RunnerSettings>() {
         val selectedDevice = (environment.executionTarget as? AppleExecutionTarget.DeviceTarget)?.device
         val extraArgs = XcodeAppRunProfileState.splitCommandArgs(config.extraBuildArgs)
         val launchArgs = XcodeAppRunProfileState.splitCommandArgs(config.launchArgs)
+        val skipBuild = environment.executor.id == XcodeDebugWithoutBuildExecutor.EXECUTOR_ID
 
-        val promise = AsyncPromise<RunContentDescriptor?>()
+        // Start the XDebugSession immediately on EDT so the IDE toolbar stops spinning and shows
+        // an active Stop button throughout `xcodebuild`, install, paused launch, and `lldb-dap` attach.
+        val starter = object : XDebugProcessStarter() {
+            override fun start(session: XDebugSession): XDebugProcess =
+                LldbDapDebugProcess(
+                    session = session,
+                    lldbDapPath = lldbDapPath,
+                    initialStateMessage = if (skipBuild) {
+                        "Launching $scheme without building..."
+                    } else {
+                        "Building $scheme ($configuration)..."
+                    },
+                    prepareTarget = { isSessionCancelled, onStatus, onConsole, onRegisterCancel ->
+                        prepareDebugTarget(
+                            project = project,
+                            session = session,
+                            xcodebuildPath = xcodebuildPath,
+                            entry = entry,
+                            scheme = scheme,
+                            configuration = configuration,
+                            selectedDevice = selectedDevice,
+                            extraArgs = extraArgs,
+                            launchArgs = launchArgs,
+                            skipBuild = skipBuild,
+                            isSessionCancelled = isSessionCancelled,
+                            onStatus = onStatus,
+                            onConsole = onConsole,
+                            onRegisterCancel = onRegisterCancel
+                        )
+                    }
+                )
+        }
+
+        val descriptor = XDebuggerManager.getInstance(project)
+            .newSessionBuilder(starter)
+            .environment(environment)
+            .sessionName(config.name)
+            .showTab(true)
+            .startSession()
+            .runContentDescriptor
+        return resolvedPromise(descriptor)
+    }
+
+    private fun prepareDebugTarget(
+        project: Project,
+        session: XDebugSession,
+        xcodebuildPath: String,
+        entry: Path,
+        scheme: String,
+        configuration: String,
+        selectedDevice: AppleDeviceService.AppleDevice?,
+        extraArgs: List<String>,
+        launchArgs: List<String>,
+        skipBuild: Boolean,
+        isSessionCancelled: () -> Boolean,
+        onStatus: (String) -> Unit,
+        onConsole: (String, ConsoleViewContentType) -> Unit,
+        onRegisterCancel: (() -> Unit) -> Unit
+    ): PreparedDebugTarget? {
+        val workDir = entry.parent ?: entry
         val cancelled = AtomicBoolean(false)
         val activeProcess = AtomicReference<Process?>()
+        val reporterRef = AtomicReference<XcodeBuildReporter?>()
+        val isCancelled = { cancelled.get() || isSessionCancelled() }
 
-        ApplicationManager.getApplication().executeOnPooledThread {
-            val workDir = entry.parent ?: entry
-            var reporter: XcodeBuildReporter? = null
-            try {
-                val device = selectedDevice
-                    ?: AppleDeviceService.resolveFallbackDevice(AppleDeviceService.getInstance().listDevicesBlocking())
-                if (device == null) {
-                    val msg = "No iOS device or simulator selected or available for debugging."
-                    notifyError(project, msg)
-                    promise.setResult(null)
-                    return@executeOnPooledThread
+        onRegisterCancel {
+            cancelled.set(true)
+            activeProcess.getAndSet(null)?.destroyForcibly()
+            reporterRef.get()?.finishBuild(false, "Debug build cancelled")
+        }
+
+        var reporter: XcodeBuildReporter? = null
+        try {
+            val device = selectedDevice
+                ?: AppleDeviceService.resolveFallbackDevice(AppleDeviceService.getInstance().listDevicesBlocking())
+            if (isCancelled()) return null
+            if (device == null) {
+                val msg = "No iOS device or simulator selected or available for debugging."
+                onConsole("$msg\n", ConsoleViewContentType.ERROR_OUTPUT)
+                notifyError(project, msg)
+                return null
+            }
+            AppleDeviceService.getInstance().recordDeviceUsed(device)
+
+            val consoleBridge: (String, com.intellij.openapi.util.Key<*>) -> Unit = { text, key ->
+                val contentType = when (key) {
+                    ProcessOutputTypes.STDERR -> ConsoleViewContentType.ERROR_OUTPUT
+                    ProcessOutputTypes.STDOUT -> ConsoleViewContentType.NORMAL_OUTPUT
+                    else -> ConsoleViewContentType.SYSTEM_OUTPUT
                 }
-                AppleDeviceService.getInstance().recordDeviceUsed(device)
+                onConsole(text, contentType)
+            }
 
+            val buildSettings = if (skipBuild) {
+                val msg = "Debugging $scheme ($configuration) on ${device.name} without building..."
+                onStatus(msg)
+                onConsole("$msg\n", ConsoleViewContentType.SYSTEM_OUTPUT)
+                XcodeAppRunProfileState.prepareWithoutBuild(
+                    xcodebuildPath = xcodebuildPath,
+                    entry = entry,
+                    scheme = scheme,
+                    configuration = configuration,
+                    device = device,
+                    extraBuildArgs = extraArgs,
+                    isCancelled = isCancelled,
+                    activeProcess = activeProcess,
+                    logConsole = consoleBridge
+                ) ?: run {
+                    if (isCancelled()) {
+                        onConsole("Debug launch cancelled.\n", ConsoleViewContentType.SYSTEM_OUTPUT)
+                    } else {
+                        notifyError(
+                            project,
+                            "Built .app bundle not found for '$scheme' ($configuration). Run a normal Build/Run once before using Debug Without Building."
+                        )
+                    }
+                    return null
+                }
+            } else {
                 reporter = XcodeBuildReporter(project, "Xcode Debug Build: $scheme", workDir) {
                     cancelled.set(true)
                     activeProcess.getAndSet(null)?.destroyForcibly()
+                    session.stop()
                 }
-                reporter.start("Building $scheme ($configuration) for ${device.name}...")
+                reporterRef.set(reporter)
 
-                val buildSettings = XcodeAppRunProfileState.buildAndInstall(
+                val buildingMsg = "Building $scheme ($configuration) for ${device.name}..."
+                onStatus(buildingMsg)
+                onConsole("$buildingMsg\n", ConsoleViewContentType.SYSTEM_OUTPUT)
+                reporter.start(buildingMsg)
+
+                XcodeAppRunProfileState.buildAndInstall(
                     xcodebuildPath = xcodebuildPath,
                     entry = entry,
                     scheme = scheme,
@@ -91,92 +203,74 @@ class XcodeAppDebugRunner : AsyncProgramRunner<RunnerSettings>() {
                     device = device,
                     extraBuildArgs = extraArgs,
                     reporter = reporter,
-                    isCancelled = { cancelled.get() },
+                    isCancelled = isCancelled,
                     activeProcess = activeProcess,
-                    logConsole = { _, _ -> }
+                    logConsole = consoleBridge
                 ) ?: run {
-                    if (cancelled.get()) {
+                    if (isCancelled()) {
                         reporter.finishBuild(false, "Debug build cancelled")
+                        onConsole("Debug build cancelled.\n", ConsoleViewContentType.SYSTEM_OUTPUT)
                     }
-                    promise.setResult(null)
-                    return@executeOnPooledThread
+                    return null
                 }
-
-                val debugPhaseId = "phase:debug-launch"
-                val debugPhaseTitle = "Launch & attach lldb-dap"
-                reporter.startPhase(debugPhaseId, debugPhaseTitle)
-
-                val executableName = buildSettings.fullProductName.removeSuffix(".app")
-                val executablePath = buildSettings.appPath.resolve(executableName).toString()
-
-                val pid = launchPausedAndResolvePid(
-                    project = project,
-                    device = device,
-                    bundleIdentifier = buildSettings.bundleIdentifier,
-                    launchArgs = launchArgs,
-                    workDir = workDir,
-                    activeProcess = activeProcess,
-                    isCancelled = { cancelled.get() },
-                    reporter = reporter,
-                    phaseId = debugPhaseId
-                )
-                if (pid == null) {
-                    reporter.finishPhase(debugPhaseId, debugPhaseTitle, false)
-                    reporter.finishBuild(false, "Failed to launch app for debugging")
-                    promise.setResult(null)
-                    return@executeOnPooledThread
-                }
-
-                reporter.log(debugPhaseId, "Starting standalone lldb-dap session for PID $pid...\n")
-                reporter.finishPhase(debugPhaseId, debugPhaseTitle, true)
-                reporter.finishBuild(true, "Launched PID $pid for lldb-dap")
-
-                ApplicationManager.getApplication().invokeLater {
-                    if (project.isDisposed) {
-                        promise.setResult(null)
-                        return@invokeLater
-                    }
-                    try {
-                        val starter = object : XDebugProcessStarter() {
-                            override fun start(session: XDebugSession): XDebugProcess =
-                                LldbDapDebugProcess(
-                                    session = session,
-                                    device = device,
-                                    pid = pid,
-                                    appPath = buildSettings.appPath,
-                                    executablePath = executablePath,
-                                    lldbDapPath = lldbDapPath
-                                )
-                        }
-                        val descriptor = XDebuggerManager.getInstance(project)
-                            .newSessionBuilder(starter)
-                            .environment(environment)
-                            .sessionName(config.name)
-                            .showTab(true)
-                            .startSession()
-                            .runContentDescriptor
-                        promise.setResult(descriptor)
-                    } catch (e: ExecutionException) {
-                        val msg = e.message ?: "Failed to start lldb-dap session for PID $pid."
-                        reporter.reportError(XcodeBuildOutputParser.DEFAULT_ROOT_ID, "Debugger", msg)
-                        notifyError(project, msg)
-                        promise.setResult(null)
-                    }
-                }
-            } catch (t: Throwable) {
-                val msg = t.message ?: t.javaClass.simpleName
-                reporter?.reportError(XcodeBuildOutputParser.DEFAULT_ROOT_ID, "Debugger", msg)
-                reporter?.finishBuild(false, "Debug launch failed: $msg")
-                if (!cancelled.get()) {
-                    notifyError(project, msg)
-                }
-                promise.setResult(null)
-            } finally {
-                activeProcess.set(null)
             }
-        }
 
-        return promise
+            if (isCancelled()) {
+                reporter?.finishBuild(false, "Debug build cancelled")
+                return null
+            }
+
+            val debugPhaseId = "phase:debug-launch"
+            val debugPhaseTitle = "Launch & attach lldb-dap"
+            reporter?.startPhase(debugPhaseId, debugPhaseTitle)
+            onStatus("Launching ${buildSettings.bundleIdentifier} for debugging...")
+            onConsole("Launching ${buildSettings.bundleIdentifier} paused for debugging...\n", ConsoleViewContentType.SYSTEM_OUTPUT)
+
+            val executableName = buildSettings.fullProductName.removeSuffix(".app")
+            val executablePath = buildSettings.appPath.resolve(executableName).toString()
+
+            val pid = launchPausedAndResolvePid(
+                project = project,
+                device = device,
+                bundleIdentifier = buildSettings.bundleIdentifier,
+                launchArgs = launchArgs,
+                workDir = workDir,
+                activeProcess = activeProcess,
+                isCancelled = isCancelled,
+                reporter = reporter,
+                phaseId = debugPhaseId
+            )
+            if (pid == null) {
+                reporter?.finishPhase(debugPhaseId, debugPhaseTitle, false)
+                reporter?.finishBuild(
+                    false,
+                    if (isCancelled()) "Debug launch cancelled" else "Failed to launch app for debugging"
+                )
+                return null
+            }
+
+            reporter?.log(debugPhaseId, "Starting standalone lldb-dap session for PID $pid...\n")
+            reporter?.finishPhase(debugPhaseId, debugPhaseTitle, true)
+            reporter?.finishBuild(true, "Launched PID $pid for lldb-dap")
+
+            return PreparedDebugTarget(
+                device = device,
+                pid = pid,
+                appPath = buildSettings.appPath,
+                executablePath = executablePath
+            )
+        } catch (t: Throwable) {
+            val msg = t.message ?: t.javaClass.simpleName
+            reporter?.reportError(XcodeBuildOutputParser.DEFAULT_ROOT_ID, "Debugger", msg)
+            reporter?.finishBuild(false, "Debug launch failed: $msg")
+            if (!isCancelled()) {
+                onConsole("Debug launch failed: $msg\n", ConsoleViewContentType.ERROR_OUTPUT)
+                notifyError(project, msg)
+            }
+            return null
+        } finally {
+            activeProcess.set(null)
+        }
     }
 
     private fun launchPausedAndResolvePid(
@@ -187,20 +281,20 @@ class XcodeAppDebugRunner : AsyncProgramRunner<RunnerSettings>() {
         workDir: Path,
         activeProcess: AtomicReference<Process?>,
         isCancelled: () -> Boolean,
-        reporter: XcodeBuildReporter,
+        reporter: XcodeBuildReporter?,
         phaseId: String
     ): Int? {
         return if (device.isPhysical) {
             val jsonFile = Files.createTempFile("kift-devicectl-launch-", ".json")
             try {
                 val cmd = buildPhysicalDebugLaunchArgs(device, bundleIdentifier, jsonFile, launchArgs)
-                reporter.log(phaseId, "Running: ${cmd.joinToString(" ")}\n")
+                reporter?.log(phaseId, "Running: ${cmd.joinToString(" ")}\n")
                 val capture = XcodeAppRunProfileState.runCaptureCommand(cmd, workDir, 60L, activeProcess, isCancelled)
                 if (isCancelled()) return null
                 if (capture == null || capture.exitCode != 0) {
                     val err = capture?.stderr?.takeIf { it.isNotBlank() }
                         ?: "devicectl debug launch failed (exit ${capture?.exitCode})."
-                    reporter.reportError(phaseId, "Debug Launch", err.trim(), err)
+                    reporter?.reportError(phaseId, "Debug Launch", err.trim(), err)
                     notifyError(project, err.trim())
                     return null
                 }
@@ -208,7 +302,7 @@ class XcodeAppDebugRunner : AsyncProgramRunner<RunnerSettings>() {
                 val pid = parseDevicectlLaunchPid(jsonText)
                 if (pid == null) {
                     val msg = "Could not determine launched process PID from `devicectl` output."
-                    reporter.reportError(phaseId, "Debug Launch", msg, jsonText)
+                    reporter?.reportError(phaseId, "Debug Launch", msg, jsonText)
                     notifyError(project, msg)
                 }
                 pid
@@ -220,20 +314,20 @@ class XcodeAppDebugRunner : AsyncProgramRunner<RunnerSettings>() {
             }
         } else {
             val cmd = buildSimulatorDebugLaunchArgs(device, bundleIdentifier, launchArgs)
-            reporter.log(phaseId, "Running: ${cmd.joinToString(" ")}\n")
+            reporter?.log(phaseId, "Running: ${cmd.joinToString(" ")}\n")
             val capture = XcodeAppRunProfileState.runCaptureCommand(cmd, workDir, 60L, activeProcess, isCancelled)
             if (isCancelled()) return null
             if (capture == null || capture.exitCode != 0) {
                 val err = capture?.stderr?.takeIf { it.isNotBlank() }
                     ?: "simctl debug launch failed (exit ${capture?.exitCode})."
-                reporter.reportError(phaseId, "Debug Launch", err.trim(), err)
+                reporter?.reportError(phaseId, "Debug Launch", err.trim(), err)
                 notifyError(project, err.trim())
                 return null
             }
             val pid = parseSimctlLaunchPid(capture.stdout) ?: parseSimctlLaunchPid(capture.stderr)
             if (pid == null) {
                 val msg = "Could not determine launched process PID from `simctl launch` output: ${capture.stdout.trim()}"
-                reporter.reportError(phaseId, "Debug Launch", msg, capture.stdout + capture.stderr)
+                reporter?.reportError(phaseId, "Debug Launch", msg, capture.stdout + capture.stderr)
                 notifyError(project, msg)
             }
             pid

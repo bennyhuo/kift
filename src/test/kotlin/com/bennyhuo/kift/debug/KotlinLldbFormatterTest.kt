@@ -140,6 +140,18 @@ class KotlinLldbFormatterTest {
         )
         assertEquals("applier", LldbDapValue.formatVariableName("applier"))
 
+        // Leading hex address extraction must still succeed even when summary body includes `@ 0x...`.
+        assertEquals(
+            "0x118a08028",
+            LldbDapValue.extractAddressFromValueText(
+                "0x0000000118a08028 ComposerImpl(note = \"ref @ 0xdeadbeef\")"
+            )
+        )
+        assertEquals("0x118a08028", LldbDapValue.extractAddressFromValueText("0x0000000118a08028"))
+        assertNull(LldbDapValue.extractAddressFromValueText("0x0000000000000000"))
+        assertEquals("\$composer", LldbDapValue.stripVariableAddressSuffix("\$composer @ 0x16d171a00"))
+        assertEquals("snapshot", LldbDapValue.stripVariableAddressSuffix("snapshot"))
+
         // Swift / C primitives keep their native type and literal styling.
         assertEquals(
             LldbDapValue.ParsedValuePresentation("Int", LldbDapValue.ValueKind.NUMERIC, "42"),

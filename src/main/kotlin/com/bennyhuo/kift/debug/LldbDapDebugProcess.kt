@@ -60,10 +60,23 @@ internal class LldbDapProcessHandler(
 
     fun notifySessionTerminated(exitCode: Int = 0) {
         if (terminated.compareAndSet(false, true)) {
+            if (!isStartNotified) {
+                startNotify()
+            }
             notifyProcessTerminated(exitCode)
         }
     }
 }
+
+/**
+ * Resolved debug target produced once the build, install, and paused-launch pipeline completes.
+ */
+data class PreparedDebugTarget(
+    val device: AppleDeviceService.AppleDevice,
+    val pid: Int,
+    val appPath: Path,
+    val executablePath: String?
+)
 
 /**
  * Standalone iOS debugger backed by Xcode's official `lldb-dap` server and public IntelliJ
@@ -75,21 +88,42 @@ internal class LldbDapProcessHandler(
  */
 class LldbDapDebugProcess(
     session: XDebugSession,
-    private val device: AppleDeviceService.AppleDevice,
-    private val pid: Int,
-    private val appPath: Path,
-    private val executablePath: String?,
-    private val lldbDapPath: Path
+    private val lldbDapPath: Path,
+    initialStateMessage: String,
+    private val prepareTarget: (
+        isCancelled: () -> Boolean,
+        onStatus: (String) -> Unit,
+        onConsole: (String, ConsoleViewContentType) -> Unit,
+        onRegisterCancel: (() -> Unit) -> Unit
+    ) -> PreparedDebugTarget?
 ) : XDebugProcess(session) {
+
+    constructor(
+        session: XDebugSession,
+        device: AppleDeviceService.AppleDevice,
+        pid: Int,
+        appPath: Path,
+        executablePath: String?,
+        lldbDapPath: Path
+    ) : this(
+        session = session,
+        lldbDapPath = lldbDapPath,
+        initialStateMessage = "Attaching lldb-dap to PID $pid...",
+        prepareTarget = { _, _, _, _ ->
+            PreparedDebugTarget(device, pid, appPath, executablePath)
+        }
+    )
+
     private val processHandler = LldbDapProcessHandler(
         onDestroy = { disconnectAsync(terminateDebuggee = true) },
         onDetach = { disconnectAsync(terminateDebuggee = false) }
     )
     private val dapProcessRef = AtomicReference<Process?>()
     private val dapClientRef = AtomicReference<DapClient?>()
+    private val cancelPrepareRef = AtomicReference<(() -> Unit)?>()
     private val stopping = AtomicBoolean(false)
     private val activeThreadId = AtomicInteger(0)
-    private val currentStateMessage = AtomicReference("Attaching lldb-dap to PID $pid...")
+    private val currentStateMessage = AtomicReference(initialStateMessage)
     private val lldbConsoleRef = AtomicReference<LldbDapConsolePanel?>()
     private val appleConsoleRef = AtomicReference<AppleConsoleView?>()
     private val unifiedLogStreamerRef = AtomicReference<AppleUnifiedLogStreamer?>()
@@ -189,8 +223,43 @@ class LldbDapDebugProcess(
 
     private fun startDapSession() {
         try {
+            val target = prepareTarget(
+                { stopping.get() },
+                { status -> currentStateMessage.set(status) },
+                { text, type -> printConsole(text, type) },
+                { cancelHook ->
+                    cancelPrepareRef.set(cancelHook)
+                    if (stopping.get()) {
+                        cancelPrepareRef.getAndSet(null)?.invoke()
+                    }
+                }
+            )
+            cancelPrepareRef.set(null)
+
+            if (target == null || stopping.get()) {
+                if (stopping.get()) {
+                    currentStateMessage.set("Cancelled")
+                    processHandler.notifySessionTerminated(130)
+                } else {
+                    currentStateMessage.set("Launch failed")
+                    processHandler.notifySessionTerminated(1)
+                }
+                return
+            }
+
+            val device = target.device
+            val pid = target.pid
+            val appPath = target.appPath
+            val executablePath = target.executablePath
+            currentStateMessage.set("Attaching lldb-dap to PID $pid...")
+
             val process = ProcessBuilder(lldbDapPath.toString(), "--repl-mode", "auto").start()
             dapProcessRef.set(process)
+            if (stopping.get()) {
+                cleanupResources()
+                processHandler.notifySessionTerminated(130)
+                return
+            }
             startStderrPump(process)
 
             val client = DapClient(
@@ -440,15 +509,21 @@ class LldbDapDebugProcess(
 
     private fun disconnectAsync(terminateDebuggee: Boolean) {
         if (!stopping.compareAndSet(false, true)) return
+        currentStateMessage.set("Stopping...")
+        val cancelPrepare = cancelPrepareRef.getAndSet(null)
         ApplicationManager.getApplication().executeOnPooledThread {
             try {
-                dapClientRef.get()
-                    ?.sendRequest("disconnect", mapOf("terminateDebuggee" to terminateDebuggee))
-                    ?.get(2L, TimeUnit.SECONDS)
+                cancelPrepare?.invoke()
+                val client = dapClientRef.get()
+                if (client != null) {
+                    client
+                        .sendRequest("disconnect", mapOf("terminateDebuggee" to terminateDebuggee))
+                        .get(2L, TimeUnit.SECONDS)
+                }
             } catch (_: Exception) {
             } finally {
                 cleanupResources()
-                processHandler.notifySessionTerminated(0)
+                processHandler.notifySessionTerminated(if (cancelPrepare != null) 130 else 0)
             }
         }
     }
@@ -566,7 +641,9 @@ class LldbDapDebugProcess(
         if (sanitized.isEmpty()) {
             return CompletableFuture.completedFuture(Result.failure(IllegalArgumentException("Empty target.")))
         }
-        return evaluateReplOutput("kift-layout $sanitized", currentFrameIdOrNull()).thenApply { raw ->
+        // Prefix with backtick so `lldb-dap --repl-mode auto` always routes to LLDB's command
+        // interpreter rather than parsing `kift-layout` as an expression.
+        return evaluateReplOutput("`kift-layout $sanitized", currentFrameIdOrNull()).thenApply { raw ->
             KotlinMemoryLayoutReport.parseFromLldbOutput(raw)
         }
     }

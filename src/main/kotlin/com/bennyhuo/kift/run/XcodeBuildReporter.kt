@@ -128,6 +128,9 @@ class XcodeBuildReporter(
             withProcessHandler(processHandler, null)
         }
         viewManager?.onEvent(buildId, StartBuildEvent.builder(initialMessage, descriptor).build())
+        if (!processHandler.isStartNotified) {
+            processHandler.startNotify()
+        }
     }
 
     fun startPhase(phaseId: String, phaseTitle: String) {
@@ -236,7 +239,12 @@ class XcodeBuildReporter(
         override fun getExecutionName(): String = executionName
 
         fun markFinished(exitCode: Int) {
-            notifyProcessTerminated(exitCode)
+            if (!isStartNotified) {
+                startNotify()
+            }
+            if (!isProcessTerminated) {
+                notifyProcessTerminated(exitCode)
+            }
         }
 
         override fun destroyProcessImpl() {

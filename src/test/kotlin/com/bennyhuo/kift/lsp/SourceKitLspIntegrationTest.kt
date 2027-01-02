@@ -941,6 +941,132 @@ class SourceKitLspIntegrationTest {
         }
     }
 
+    @Test
+    fun sourcekitLspFindsUsagesWhenDefinitionResolvesToSwiftExtensionDeclaration() {
+        val lspPath = CompileCommandsGenerator.findTool("sourcekit-lsp")
+        val macSdk = CompileCommandsGenerator.findSdkPath("macosx")
+        val swiftc = CompileCommandsGenerator.findTool("swiftc")
+        Assume.assumeNotNull("Xcode sourcekit-lsp is required", lspPath)
+        Assume.assumeNotNull("macOS SDK is required", macSdk)
+        Assume.assumeNotNull("swiftc is required", swiftc)
+
+        val root = temp.root.toPath().toRealPath()
+        val indexStore = Files.createDirectories(root.resolve("index-store"))
+        val featureSwift = Files.writeString(
+            root.resolve("Feature.swift"),
+            """
+            struct FeatureRegistry<K> {}
+            struct SafeMapKey {}
+            @available(macOS 12.0, *)
+            extension FeatureRegistry where K == SafeMapKey {
+                internal static var sortedSetSafeMap: Self.Type {
+                    Self.self
+                }
+            }
+            """.trimIndent() + "\n"
+        )
+        val callerSwift = Files.writeString(
+            root.resolve("Caller.swift"),
+            """
+            @available(macOS 12.0, *)
+            func useFeature() -> Any {
+                return FeatureRegistry<SafeMapKey>.sortedSetSafeMap
+            }
+            """.trimIndent() + "\n"
+        )
+
+        assertEquals(
+            0,
+            ProcessBuilder(
+                swiftc!!, "-sdk", macSdk!!,
+                "-index-store-path", indexStore.toString(),
+                "-typecheck", featureSwift.toString(), callerSwift.toString()
+            ).redirectErrorStream(true).start().waitFor()
+        )
+        val cdb = GsonBuilder().setPrettyPrinting().create().toJson(
+            listOf(
+                CompileCommandsGenerator.CompileCommand(
+                    root.toString(),
+                    featureSwift.toString(),
+                    listOf(swiftc, "-sdk", macSdk, "-index-store-path", indexStore.toString(), featureSwift.toString(), callerSwift.toString())
+                ),
+                CompileCommandsGenerator.CompileCommand(
+                    root.toString(),
+                    callerSwift.toString(),
+                    listOf(swiftc, "-sdk", macSdk, "-index-store-path", indexStore.toString(), featureSwift.toString(), callerSwift.toString())
+                )
+            )
+        )
+        Files.writeString(root.resolve("compile_commands.json"), cdb)
+
+        val process = ProcessBuilder(buildLspCommand(lspPath!!))
+            .directory(root.toFile())
+            .start()
+
+        try {
+            BufferedOutputStream(process.outputStream).use { stdin ->
+                BufferedInputStream(process.inputStream).use { stdout ->
+                    send(
+                        stdin,
+                        """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":${ProcessHandle.current().pid()},"rootUri":"${root.toUri()}","capabilities":{}}}"""
+                    )
+                    readResponse(stdin, stdout, 1)
+                    send(stdin, """{"jsonrpc":"2.0","method":"initialized","params":{}}""")
+                    didOpen(stdin, featureSwift, "swift")
+                    didOpen(stdin, callerSwift, "swift")
+
+                    // Definition on the declaration itself resolves back to Feature.swift line 4 (self-location)
+                    send(
+                        stdin,
+                        """{"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":"${featureSwift.toUri()}"},"position":{"line":4,"character":26}}}"""
+                    )
+                    val defArr = readResponse(stdin, stdout, 2).getAsJsonArray("result")
+                    assertEquals(1, defArr.size())
+                    val defObj = defArr.get(0).asJsonObject
+                    val defPath = Path.of(URI.create(defObj.get("uri").asString))
+                    val defStart = defObj.getAsJsonObject("range").getAsJsonObject("start")
+                    val featureText = Files.readString(featureSwift)
+                    val declStartOffset = featureText.indexOf("sortedSetSafeMap")
+                    val declRange = com.intellij.openapi.util.TextRange.from(declStartOffset, "sortedSetSafeMap".length)
+                    val defLoc = SourceKitLspNavigation.LspTargetLocation(
+                        null, defPath, null, defStart.get("line").asInt, defStart.get("character").asInt, null
+                    )
+                    assertTrue(
+                        "Expected definition on declaration to resolve to self location",
+                        SourceKitLspNavigation.isSelfLocation(featureSwift.toString(), featureText, declRange, defLoc)
+                    )
+
+                    // References from the declaration resolve to Caller.swift and expand cleanly to the identifier
+                    send(
+                        stdin,
+                        """{"jsonrpc":"2.0","id":3,"method":"textDocument/references","params":{"textDocument":{"uri":"${featureSwift.toUri()}"},"position":{"line":4,"character":26},"context":{"includeDeclaration":false}}}"""
+                    )
+                    val refArr = readResponse(stdin, stdout, 3).getAsJsonArray("result")
+                    assertEquals(1, refArr.size())
+                    val refObj = refArr.get(0).asJsonObject
+                    assertTrue(refObj.get("uri").asString.endsWith("/Caller.swift"))
+                    val refStart = refObj.getAsJsonObject("range").getAsJsonObject("start")
+                    val refEnd = refObj.getAsJsonObject("range").getAsJsonObject("end")
+                    val lspRange = org.eclipse.lsp4j.Range(
+                        org.eclipse.lsp4j.Position(refStart.get("line").asInt, refStart.get("character").asInt),
+                        org.eclipse.lsp4j.Position(refEnd.get("line").asInt, refEnd.get("character").asInt)
+                    )
+                    val callerText = Files.readString(callerSwift)
+                    val usageRange = SourceKitLspNavigation.resolveUsageRange(
+                        callerText, lspRange, refStart.get("line").asInt, refStart.get("character").asInt
+                    )
+                    assertEquals("sortedSetSafeMap", usageRange.substring(callerText))
+
+                    send(stdin, """{"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}""")
+                    readResponse(stdin, stdout, 4)
+                    send(stdin, """{"jsonrpc":"2.0","method":"exit","params":null}""")
+                }
+            }
+        } finally {
+            process.destroyForcibly()
+        }
+    }
+
     private companion object {
         private fun buildLspCommand(lspPath: String, vararg extraArgs: String): List<String> = buildList {
             add(lspPath)

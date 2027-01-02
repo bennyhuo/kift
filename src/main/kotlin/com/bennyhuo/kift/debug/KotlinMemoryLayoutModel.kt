@@ -79,13 +79,17 @@ data class KotlinMemoryLayoutReport(
         fun parseFromLldbOutput(rawOutput: String): Result<KotlinMemoryLayoutReport> {
             val startIdx = rawOutput.indexOf(JSON_BEGIN)
             val endIdx = rawOutput.indexOf(JSON_END)
-            val jsonText = if (startIdx >= 0 && endIdx > startIdx) {
+            val hasMarkers = startIdx >= 0 && endIdx > startIdx
+            val jsonText = if (hasMarkers) {
                 rawOutput.substring(startIdx + JSON_BEGIN.length, endIdx).trim()
             } else {
                 rawOutput.trim()
             }
             if (jsonText.isEmpty()) {
                 return Result.failure(IllegalStateException("Empty layout output from LLDB."))
+            }
+            if (!hasMarkers && !jsonText.startsWith("{")) {
+                return Result.failure(IllegalStateException("LLDB returned non-JSON output: $jsonText"))
             }
             return try {
                 val root = JsonParser.parseString(jsonText).asJsonObject

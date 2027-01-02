@@ -153,6 +153,7 @@ class TypeMeta:
         "is_array",
         "elem_type",
         "fields",
+        "has_extended_info",
         "field_by_name",
         "kind",
         "list_backing_field",
@@ -174,6 +175,7 @@ class TypeMeta:
         is_array: bool,
         elem_type: int,
         fields: List[FieldMeta],
+        has_extended_info: bool = True,
     ):
         self.tip = tip
         self.qualified_name = qualified_name
@@ -182,6 +184,7 @@ class TypeMeta:
         self.is_array = is_array
         self.elem_type = elem_type
         self.fields = fields
+        self.has_extended_info = has_extended_info
         self.field_by_name: Dict[str, FieldMeta] = {f.name: f for f in fields}
 
         self.list_backing_field: Optional[FieldMeta] = None
@@ -361,11 +364,21 @@ def _read_f64(process: Any, addr: int) -> Optional[float]:
 def _read_cstring(process: Any, addr: int, max_len: int = _MAX_CSTRING_LEN) -> Optional[str]:
     if addr == 0:
         return None
-    err = lldb.SBError() if lldb is not None else _DummyError()
-    s = process.ReadCStringFromMemory(addr, max_len, err)
-    if not err.Success():
-        return None
-    return s
+    try:
+        err = lldb.SBError() if lldb is not None else _DummyError()
+        s = process.ReadCStringFromMemory(addr, max_len, err)
+        if not err.Success():
+            return None
+        return s
+    except Exception:
+        # Guard against UnicodeDecodeError from LLDB's Python binding on non-UTF-8 memory.
+        raw = _read_bytes(process, addr, min(max_len, 128))
+        if raw is None:
+            return None
+        nul = raw.find(b"\x00")
+        if nul >= 0:
+            raw = raw[:nul]
+        return raw.decode("utf-8", errors="replace")
 
 
 class _DummyError:
@@ -423,12 +436,14 @@ def resolve_header_info(
     first = _read_ptr(process, candidate, ptr_size)
     if first is None or first == 0:
         return None
-    if first == candidate:
+    if (first & ~0x3) == candidate:
         return (raw, gc_tag_bits, candidate, None)
     # Meta-object / ExtraObjectData indirection: follow one hop to verify TypeInfo self-pointer.
-    second = _read_ptr(process, first, ptr_size)
-    if second is not None and second == first:
-        return (raw, gc_tag_bits, first, candidate)
+    first_clean = first & ~0x3
+    if first_clean != 0:
+        second = _read_ptr(process, first_clean, ptr_size)
+        if second is not None and (second & ~0x3) == first_clean:
+            return (raw, gc_tag_bits, first_clean, candidate)
     return None
 
 
@@ -454,6 +469,31 @@ def _resolve_symbol_class_name(target: Any, tip: int) -> str:
     return ""
 
 
+def _infer_array_elem_type_without_ext(qualified_name: str, elem_size: int) -> int:
+    simple = simple_class_name(qualified_name)
+    by_name = {
+        "BooleanArray": RT_BOOLEAN,
+        "ByteArray": RT_INT8,
+        "ShortArray": RT_INT16,
+        "CharArray": RT_INT16,
+        "IntArray": RT_INT32,
+        "LongArray": RT_INT64,
+        "FloatArray": RT_FLOAT32,
+        "DoubleArray": RT_FLOAT64,
+        "Array": RT_OBJECT,
+    }
+    if simple in by_name:
+        return by_name[simple]
+    by_size = {
+        1: RT_INT8,
+        2: RT_INT16,
+        4: RT_INT32,
+        8: RT_OBJECT,
+        16: RT_VECTOR128,
+    }
+    return by_size.get(elem_size, RT_OBJECT)
+
+
 def get_type_meta(target: Any, process: Any, cache: ProcessCache, obj_addr: int) -> Optional[TypeMeta]:
     """Returns cached TypeMeta for `obj_addr`, populating it via zero-JIT memory reads."""
     tip = resolve_type_info(process, obj_addr, cache.ptr_size)
@@ -463,15 +503,37 @@ def get_type_meta(target: Any, process: Any, cache: ProcessCache, obj_addr: int)
         return cache.type_info_cache[tip]
 
     ptr_size = cache.ptr_size
-    ext_ptr = _read_ptr(process, tip + ptr_size, ptr_size)
-    if ext_ptr is None or ext_ptr == 0:
-        cache.type_info_cache[tip] = None
-        return None
+    qualified_name = _resolve_symbol_class_name(target, tip)
+    string_tip = _get_string_tip_addr(target, cache)
+    is_string = (string_tip is not None and tip == string_tip) or qualified_name == "kotlin.String"
+    if not qualified_name and is_string:
+        qualified_name = "kotlin.String"
 
-    fields_count = _read_i32(process, ext_ptr)
-    if fields_count is None:
-        cache.type_info_cache[tip] = None
-        return None
+    ext_ptr = _read_ptr(process, tip + ptr_size, ptr_size)
+    fields_count = _read_i32(process, ext_ptr) if ext_ptr else None
+
+    if not ext_ptr or fields_count is None:
+        # Release / prebuilt klib modules or synthetic classes may omit ExtendedTypeInfo (`extendedInfo_ == nullptr`).
+        # Degrade gracefully using TypeInfo symbol & `instanceSize_` instead of failing layout inspection.
+        details = _read_type_info_details(target, process, ptr_size, tip, ptr_size, is_array=False)
+        raw_inst = details.get("rawInstanceSize")
+        is_array = bool(raw_inst is not None and raw_inst < 0 and not is_string)
+        elem_type = (
+            _infer_array_elem_type_without_ext(qualified_name, -raw_inst)
+            if is_array and raw_inst is not None
+            else RT_INVALID
+        )
+        meta = TypeMeta(
+            tip=tip,
+            qualified_name=qualified_name,
+            is_string=is_string,
+            is_array=is_array,
+            elem_type=elem_type,
+            fields=[],
+            has_extended_info=False,
+        )
+        cache.type_info_cache[tip] = meta
+        return meta
 
     is_array = fields_count < 0
     elem_type = -fields_count if is_array else RT_INVALID
@@ -494,13 +556,6 @@ def get_type_meta(target: Any, process: Any, cache: ProcessCache, obj_addr: int)
                         name = _read_cstring(process, name_ptrs[i]) or f"field_{i}"
                         fields.append(FieldMeta(name, offsets[i], types_bytes[i]))
 
-    qualified_name = _resolve_symbol_class_name(target, tip)
-    string_tip = _get_string_tip_addr(target, cache)
-    is_string = (string_tip is not None and tip == string_tip) or qualified_name == "kotlin.String"
-
-    if not qualified_name and is_string:
-        qualified_name = "kotlin.String"
-
     meta = TypeMeta(
         tip=tip,
         qualified_name=qualified_name,
@@ -508,6 +563,7 @@ def get_type_meta(target: Any, process: Any, cache: ProcessCache, obj_addr: int)
         is_array=is_array,
         elem_type=elem_type,
         fields=fields,
+        has_extended_info=True,
     )
     cache.type_info_cache[tip] = meta
     return meta
@@ -643,6 +699,15 @@ def _fast_expression_options() -> Any:
     opts.SetSuppressPersistentResult(True)
     opts.SetREPLMode(False)
     opts.SetAllowJIT(True)
+    if hasattr(opts, "SetUnwindOnError"):
+        opts.SetUnwindOnError(True)
+    if hasattr(opts, "SetTrapExceptions"):
+        opts.SetTrapExceptions(True)
+    # Never resume sibling threads during stepping/layout inspection to avoid deadlocks or stop-state corruption.
+    if hasattr(opts, "SetTryAllThreads"):
+        opts.SetTryAllThreads(False)
+    if hasattr(opts, "SetTimeoutInMicroSeconds"):
+        opts.SetTimeoutInMicroSeconds(250_000)
     opts.SetLanguage(lldb.eLanguageTypeObjC_plus_plus)
     return opts
 
@@ -804,6 +869,8 @@ def format_object_summary(
 
     # Regular Kotlin class / data class.
     if not meta.fields:
+        if not meta.has_extended_info:
+            return f"{meta.simple_name} ({obj_addr:#x})" if depth == 0 else meta.simple_name
         return f"{meta.simple_name}()" if depth == 0 else meta.simple_name
     if depth >= _MAX_PREVIEW_DEPTH:
         return meta.simple_name
@@ -1071,15 +1138,19 @@ def _is_likely_objc_pointer(target: Any, process: Any, ptr: int, ptr_size: int) 
     if isa_word is None or isa_word == 0:
         return False
     # Mask arm64 / x86_64 non-pointer ISA bits to obtain the raw Class pointer.
-    isa_mask = 0x0000000FFFFFFFF8 if ptr_size == 8 else 0xFFFFFFFC
-    cls_ptr = isa_word & isa_mask
-    if cls_ptr == 0:
-        cls_ptr = isa_word & ~0x7
-    if cls_ptr < 0x10000 or cls_ptr == ptr:
-        return False
-    # Class struct itself must be readable memory (its first word is the metaclass isa).
-    meta_isa = _read_ptr(process, cls_ptr, ptr_size)
-    if meta_isa is None or meta_isa == 0:
+    isa_masks = (0x0000000FFFFFFFF8, 0x00007FFFFFFFFFF8, ~0x7) if ptr_size == 8 else (0xFFFFFFFC,)
+    cls_ptr = 0
+    meta_isa = None
+    for mask in isa_masks:
+        cand_cls = isa_word & mask
+        if cand_cls < 0x10000 or cand_cls == ptr:
+            continue
+        cand_meta = _read_ptr(process, cand_cls, ptr_size)
+        if cand_meta is not None and cand_meta != 0:
+            cls_ptr = cand_cls
+            meta_isa = cand_meta
+            break
+    if cls_ptr == 0 or meta_isa is None:
         return False
     # Fast confirmation or rejection via symbol lookup on the class pointer.
     try:
@@ -1090,17 +1161,23 @@ def _is_likely_objc_pointer(target: Any, process: Any, ptr: int, ptr_size: int) 
                 sym_name = sym.GetName() or ""
                 if "OBJC_CLASS_$_" in sym_name or "OBJC_METACLASS_$_" in sym_name:
                     return True
-                if "kclass:" in sym_name or "ktype:" in sym_name or "ktypew:" in sym_name:
+                if (
+                    "kclass:" in sym_name
+                    or "ktype:" in sym_name
+                    or "ktypew:" in sym_name
+                    or "vtable for" in sym_name
+                    or "_ZTV" in sym_name
+                    or "typeinfo for" in sym_name
+                ):
                     return False
     except Exception:
         pass
     # Require a readable metaclass pointer as well so arbitrary C++ structs / counters are rejected.
-    meta_ptr = meta_isa & isa_mask
-    if meta_ptr == 0:
-        meta_ptr = meta_isa & ~0x7
-    if meta_ptr < 0x10000:
-        return False
-    return _read_ptr(process, meta_ptr, ptr_size) is not None
+    for mask in isa_masks:
+        meta_ptr = meta_isa & mask
+        if meta_ptr >= 0x10000 and _read_ptr(process, meta_ptr, ptr_size) is not None:
+            return True
+    return False
 
 
 def _inspect_objc_object(target: Any, process: Any, ptr: int, ptr_size: int) -> Optional[Dict[str, Any]]:
@@ -1142,17 +1219,19 @@ def _inspect_objc_object(target: Any, process: Any, ptr: int, ptr_size: int) -> 
                     id_val = dyn
             except Exception:
                 pass
+            # Prefer side-effect-free LLDB summary before falling back to GetObjectDescription (`po`),
+            # which runs ObjC `-description` and can deadlock during single-stepping.
             try:
-                desc = id_val.GetObjectDescription()
-                if desc:
-                    description = str(desc).strip()
+                summary = id_val.GetSummary()
+                if summary:
+                    description = str(summary).strip()
             except Exception:
                 pass
             if not description:
                 try:
-                    summary = id_val.GetSummary()
-                    if summary:
-                        description = str(summary).strip()
+                    desc = id_val.GetObjectDescription()
+                    if desc:
+                        description = str(desc).strip()
                 except Exception:
                     pass
             try:
@@ -1395,7 +1474,10 @@ def inspect_object_layout(
                 elif child_ptr == 0:
                     val_str = "null"
                 else:
-                    val_str = format_object_summary(target, process, cache, child_ptr, depth=0)
+                    try:
+                        val_str = format_object_summary(target, process, cache, child_ptr, depth=0)
+                    except Exception:
+                        val_str = f"{child_ptr:#x}"
                     child_addr_hex = f"{child_ptr:#x}"
             else:
                 val_str = _format_primitive_at(process, elem_addr, meta.elem_type)
@@ -1474,7 +1556,10 @@ def inspect_object_layout(
                     child_meta = get_type_meta(target, process, cache, child_ptr)
                     if child_meta is not None:
                         field_type_label = f"Ref<{child_meta.simple_name}>"
-                    val_str = format_object_summary(target, process, cache, child_ptr, depth=0)
+                    try:
+                        val_str = format_object_summary(target, process, cache, child_ptr, depth=0)
+                    except Exception:
+                        val_str = f"{child_ptr:#x}"
                     child_addr_hex = f"{child_ptr:#x}"
             else:
                 val_str = _format_primitive_at(process, field_addr, field.rt_type)
@@ -1496,7 +1581,21 @@ def inspect_object_layout(
         type_details = _read_type_info_details(target, process, ptr_size, tip, max_field_end, is_array=False)
         reported_inst = type_details.get("instanceSize")
         total_size = reported_inst if reported_inst is not None else _align_up(max_field_end, ptr_size)
-        if total_size > cursor:
+        if not meta.has_extended_info and total_size > cursor:
+            opaque_len = total_size - cursor
+            payload_size += opaque_len
+            segments.append({
+                "offset": cursor,
+                "size": opaque_len,
+                "kind": "field",
+                "name": "<fields unavailable (no ExtendedTypeInfo)>",
+                "typeName": "opaque",
+                "value": f"{opaque_len} B",
+                "childAddress": None,
+                "isGcRef": False,
+            })
+            cursor = total_size
+        elif total_size > cursor:
             trail_pad = total_size - cursor
             padding_size += trail_pad
             segments.append({
@@ -1510,12 +1609,22 @@ def inspect_object_layout(
                 "isGcRef": False,
             })
 
-    extra_details = (
-        _inspect_extra_object_data(target, process, ptr_size, obj_addr, extra_ptr)
-        if extra_ptr is not None
-        else None
-    )
-    container_stats = _compute_container_stats(target, process, cache, obj_addr, meta)
+    extra_details = None
+    if extra_ptr is not None:
+        try:
+            extra_details = _inspect_extra_object_data(target, process, ptr_size, obj_addr, extra_ptr)
+        except Exception:
+            extra_details = {
+                "extraObjectDataAddr": f"{extra_ptr:#x}",
+                "associatedObjectRawAddr": None,
+                "associatedObjC": None,
+                "hasWeakReferenceCounter": False,
+                "extraFlags": None,
+            }
+    try:
+        container_stats = _compute_container_stats(target, process, cache, obj_addr, meta)
+    except Exception:
+        container_stats = None
 
     dump_len = min(total_size, _MAX_LAYOUT_HEX_BYTES)
     raw_bytes = _read_bytes(process, obj_addr, dump_len)
@@ -1553,16 +1662,34 @@ def inspect_object_layout(
     }
 
 
+def _strip_var_addr_suffix(expr: str) -> str:
+    idx = expr.rfind(" @ 0x")
+    if idx < 0:
+        idx = expr.rfind(" @ 0X")
+    if idx > 0:
+        suffix = expr[idx + 5:].strip()
+        if suffix and all(c in "0123456789abcdefABCDEF" for c in suffix):
+            return expr[:idx].strip()
+    return expr
+
+
+def _emit_layout_json(result: Any, report: Dict[str, Any]) -> None:
+    # Always use ASCII-escaped JSON so SBCommandReturnObject.PutCString never raises
+    # UnicodeEncodeError on lone UTF-16 surrogates or exotic bytes inside Kotlin Strings.
+    payload = json.dumps(report, ensure_ascii=True)
+    result.PutCString(f"{_LAYOUT_JSON_BEGIN}\n{payload}\n{_LAYOUT_JSON_END}")
+
+
 def kift_layout_command(debugger: Any, command: str, result: Any, internal_dict: Dict[str, Any]) -> None:
     """LLDB command `kift-layout <hex_addr_or_expr>` printing JSON layout for Kift UI."""
     arg = (command or "").strip()
     if not arg:
-        result.SetError("Usage: kift-layout <0xAddress | variable>")
+        _emit_layout_json(result, {"error": "Usage: kift-layout <0xAddress | variable>"})
         return
     target = debugger.GetSelectedTarget()
     process = target.GetProcess() if target else None
     if not process or not process.IsValid():
-        result.SetError("No active debug process.")
+        _emit_layout_json(result, {"error": "No active debug process."})
         return
 
     obj_addr = 0
@@ -1572,22 +1699,37 @@ def kift_layout_command(debugger: Any, command: str, result: Any, internal_dict:
         elif arg.isdigit():
             obj_addr = int(arg, 10)
         else:
+            expr = _strip_var_addr_suffix(arg)
             thread = process.GetSelectedThread()
             frame = thread.GetSelectedFrame() if thread else None
-            val = frame.FindVariable(arg) if frame and frame.IsValid() else None
-            if (not val or not val.IsValid()) and frame and frame.IsValid():
-                val = frame.EvaluateExpression(arg, _fast_expression_options())
-            if val and val.IsValid():
-                raw = val.GetNonSyntheticValue()
-                obj_addr = int(raw.GetValueAsUnsigned(0))
+            if not frame or not frame.IsValid():
+                _emit_layout_json(result, {"error": f"No active stack frame to resolve '{expr}'."})
+                return
+            val = frame.FindVariable(expr)
+            if (not val or not val.IsValid()) and hasattr(frame, "GetValueForVariablePath"):
+                val = frame.GetValueForVariablePath(expr)
+            if not val or not val.IsValid():
+                val = frame.EvaluateExpression(expr, _fast_expression_options())
+            if not val or not val.IsValid():
+                _emit_layout_json(result, {"error": f"Unable to resolve variable or expression '{expr}'."})
+                return
+            val_err = val.GetError()
+            if val_err and not val_err.Success():
+                err_msg = val_err.GetCString() or f"Failed to evaluate '{expr}'."
+                _emit_layout_json(result, {"error": f"Failed to resolve '{expr}': {err_msg}"})
+                return
+            raw = val.GetNonSyntheticValue()
+            obj_addr = int(raw.GetValueAsUnsigned(0))
     except Exception as exc:
-        result.SetError(f"Failed to resolve '{arg}': {exc}")
+        _emit_layout_json(result, {"error": f"Failed to resolve '{arg}': {exc}"})
         return
 
-    cache = get_process_cache(process)
-    report = inspect_object_layout(target, process, cache, obj_addr)
-    payload = json.dumps(report, ensure_ascii=False)
-    result.PutCString(f"{_LAYOUT_JSON_BEGIN}\n{payload}\n{_LAYOUT_JSON_END}")
+    try:
+        cache = get_process_cache(process)
+        report = inspect_object_layout(target, process, cache, obj_addr)
+        _emit_layout_json(result, report)
+    except Exception as exc:
+        _emit_layout_json(result, {"error": f"Layout inspection failed ({type(exc).__name__}): {exc}"})
 
 
 def __lldb_init_module(debugger: Any, internal_dict: Dict[str, Any]) -> None:

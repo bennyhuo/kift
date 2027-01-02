@@ -2,6 +2,7 @@ package com.bennyhuo.kift.debug
 
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
@@ -53,6 +54,7 @@ internal class KotlinMemoryLayoutDialog(
 
     private val history = ArrayDeque<NavEntry>()
     private var currentReport: KotlinMemoryLayoutReport? = null
+    private var loadGeneration: Long = 0L
 
     private val backButton = JButton("Back", AllIcons.Actions.Back)
     private val refreshButton = JButton("Refresh", AllIcons.Actions.Refresh)
@@ -120,6 +122,7 @@ internal class KotlinMemoryLayoutDialog(
 
     init {
         title = "Kotlin/Native Memory Layout Inspector"
+        isModal = false
         setOKButtonText("Close")
         history.addLast(NavEntry(initialLabel, initialTarget))
 
@@ -287,30 +290,52 @@ internal class KotlinMemoryLayoutDialog(
     }
 
     private fun loadEntry(entry: NavEntry) {
+        val generation = ++loadGeneration
         backButton.isEnabled = history.size > 1
         breadcrumbLabel.text = history.joinToString("  \u2192  ") { it.label }
+        statusLabel.foreground = JBColor.GRAY
         statusLabel.text = "Inspecting ${entry.target}..."
+        statusLabel.toolTipText = null
         summaryTitleLabel.text = "${entry.label} (${entry.target})"
 
         debugProcess.inspectKotlinMemoryLayout(entry.target).whenComplete { result, error ->
-            ApplicationManager.getApplication().invokeLater {
-                if (isDisposed) return@invokeLater
+            ApplicationManager.getApplication().invokeLater({
+                if (isDisposed || generation != loadGeneration) return@invokeLater
                 if (error != null) {
-                    statusLabel.text = "Error: ${error.cause?.message ?: error.message}"
+                    renderError(entry, error.cause?.message ?: error.message ?: "Unknown debugger error.")
                     return@invokeLater
                 }
                 result.onSuccess { report ->
                     renderReport(report)
                 }.onFailure { err ->
-                    statusLabel.text = "Error: ${err.message}"
+                    renderError(entry, err.message ?: "Failed to inspect object layout.")
                 }
-            }
+            }, ModalityState.any())
         }
+    }
+
+    private fun renderError(entry: NavEntry, message: String) {
+        currentReport = null
+        val singleLine = message.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: message
+        statusLabel.foreground = JBColor(Color(0xC92A2A), Color(0xFF6B6B))
+        statusLabel.text = "Error: $singleLine"
+        statusLabel.toolTipText = message
+        summaryMetaLabel.text = "Unable to inspect Kotlin/Native memory layout for ${entry.target}"
+        barComponent.clearReport()
+        segmentsTableModel.setSegments(emptyList())
+        extraObjCPanel.isVisible = false
+        containerBannerPanel.isVisible = false
+        hexArea.text = "Failed to inspect Kotlin/Native memory layout for '${entry.target}':\n\n$message"
+        hexArea.caretPosition = 0
+        contentPane.revalidate()
+        contentPane.repaint()
     }
 
     private fun renderReport(report: KotlinMemoryLayoutReport) {
         currentReport = report
+        statusLabel.foreground = JBColor.GRAY
         statusLabel.text = ""
+        statusLabel.toolTipText = null
 
         val superText = if (report.superTypeName.isNotBlank()) " : ${report.superTypeName}" else ""
         summaryTitleLabel.text = "${report.qualifiedName}$superText  @ ${report.address}"
@@ -513,6 +538,15 @@ internal class KotlinMemoryLayoutDialog(
             report = newReport
             selectedIndex = -1
             hoveredIndex = -1
+            repaint()
+        }
+
+        fun clearReport() {
+            report = null
+            selectedIndex = -1
+            hoveredIndex = -1
+            segmentRects = emptyList()
+            toolTipText = null
             repaint()
         }
 

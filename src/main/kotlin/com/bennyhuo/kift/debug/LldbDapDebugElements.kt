@@ -263,9 +263,11 @@ internal class LldbDapValue(
         if (trimmedType !in KOTLIN_POINTER_TYPES) return null
         val parsed = parsePresentation(typeName, valueText, memoryReference)
         if (parsed.kind == ValueKind.NULL) return null
+        extractAddressFromValueText(valueText)?.let { return it }
         if (!parsed.address.isNullOrBlank()) return parsed.address
         compactHexAddress(memoryReference)?.let { return it }
-        return evaluateName?.takeIf { it.isNotBlank() } ?: name.takeIf { it.isNotBlank() }
+        val fallbackExpr = evaluateName?.takeIf { it.isNotBlank() } ?: name.takeIf { it.isNotBlank() } ?: return null
+        return stripVariableAddressSuffix(fallbackExpr).takeIf { it.isNotBlank() }
     }
     override fun computePresentation(node: XValueNode, place: XValuePlace) {
         if (node.isObsolete) return
@@ -376,6 +378,28 @@ internal class LldbDapValue(
                 PropertiesComponent.getInstance()?.setValue(SHOW_ADDRESSES_KEY, enabled, true)
             } catch (_: Throwable) {
             }
+        }
+
+        /**
+         * Extracts a leading or bare hex pointer address from raw LLDB variable value text
+         * regardless of whether the formatted summary body contains `@ 0x...`.
+         */
+        internal fun extractAddressFromValueText(rawValue: String): String? {
+            val trimmed = rawValue.trim()
+            if (trimmed.isEmpty()) return null
+            compactHexAddress(trimmed)?.let { return it }
+            val leadingMatch = LEADING_ADDRESS_REGEX.matchEntire(trimmed) ?: return null
+            return compactHexAddress(leadingMatch.groupValues[1])
+        }
+
+        /**
+         * Strips LLDB's trailing ` @ 0x...` shadowed-variable disambiguation suffix so fallback
+         * expressions can be passed cleanly to `kift-layout`.
+         */
+        internal fun stripVariableAddressSuffix(rawName: String): String {
+            val trimmed = rawName.trim()
+            val match = NAME_TRAILING_ADDRESS_REGEX.matchEntire(trimmed) ?: return trimmed
+            return match.groupValues[1].trim()
         }
 
         /**

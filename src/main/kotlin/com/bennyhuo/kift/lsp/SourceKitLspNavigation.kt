@@ -23,6 +23,8 @@ import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.LocationLink
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.ReferenceContext
+import org.eclipse.lsp4j.ReferenceParams
 import org.eclipse.lsp4j.TypeHierarchyPrepareParams
 import org.eclipse.lsp4j.TypeHierarchySubtypesParams
 import org.eclipse.lsp4j.jsonrpc.messages.Either
@@ -42,6 +44,7 @@ import kotlin.math.min
 object SourceKitLspNavigation {
     private const val LSP_DEFINITION_TIMEOUT_MS = 1500
     private const val LSP_IMPLEMENTATION_TIMEOUT_MS = 2000
+    private const val LSP_REFERENCES_TIMEOUT_MS = 30_000
     private const val MAX_CACHE_ENTRIES = 64
     private const val NON_EMPTY_TTL_MS = 5000L
     private const val EMPTY_TTL_MS = 800L
@@ -253,6 +256,78 @@ object SourceKitLspNavigation {
         val filtered = deduplicateAndFilterSelf(file, doc, keyRange, collected)
         IMPLEMENTATION_CACHE.put(cacheKey, filtered, filtered.isEmpty())
         return filtered
+    }
+
+    fun queryReferences(
+        project: Project,
+        file: VirtualFile,
+        text: CharSequence,
+        offset: Int,
+        includeDeclaration: Boolean = false
+    ): List<LspTargetLocation> {
+        if (ApplicationManager.getApplication().isDispatchThread) return emptyList()
+        val client = findRunningClient(project, file) ?: return emptyList()
+
+        val doc = FileDocumentManager.getInstance().getCachedDocument(file)
+        val wordRange = identifierRangeAt(text, offset, true) ?: TextRange.create(offset, offset)
+        val position = offsetToPosition(doc, text, offset)
+        val collected = ArrayList<LspTargetLocation>()
+        try {
+            val refs = client.sendRequestSync(LSP_REFERENCES_TIMEOUT_MS) { server ->
+                server.textDocumentService.references(
+                    ReferenceParams(
+                        client.getDocumentIdentifier(file),
+                        position,
+                        ReferenceContext(includeDeclaration)
+                    )
+                )
+            } ?: return emptyList()
+            for (loc in refs) {
+                if (loc != null) {
+                    addLocation(client, loc.uri, loc.range, null, collected)
+                }
+            }
+        } catch (pce: ProcessCanceledException) {
+            throw pce
+        } catch (_: RuntimeException) {
+            return emptyList()
+        }
+
+        if (!includeDeclaration) {
+            return deduplicateAndFilterSelf(file, doc, wordRange, collected)
+        }
+        val results = ArrayList<LspTargetLocation>(collected.size)
+        val seen = HashSet<String>()
+        for (loc in collected) {
+            val dedupKey = "${loc.targetPath}:${loc.zeroBasedLine}:${loc.zeroBasedCol}"
+            if (seen.add(dedupKey)) {
+                results.add(loc)
+            }
+        }
+        return preferRealSourceLocations(results)
+    }
+
+    /**
+     * Resolves an LSP target range to a non-empty [TextRange] within [content].
+     * `sourcekit-lsp` frequently returns zero-width ranges for `textDocument/references`,
+     * so empty ranges are expanded to the identifier token at the reported offset.
+     */
+    fun resolveUsageRange(
+        content: CharSequence,
+        targetRange: Range?,
+        zeroBasedLine: Int,
+        zeroBasedCol: Int
+    ): TextRange {
+        if (content.isEmpty()) return TextRange.EMPTY_RANGE
+        val start = positionToOffset(content, zeroBasedLine, zeroBasedCol).coerceIn(0, content.length)
+        val rawEnd = targetRange?.end?.let {
+            positionToOffset(content, it.line, it.character).coerceIn(start, content.length)
+        } ?: start
+        if (rawEnd > start) {
+            return TextRange.create(start, rawEnd)
+        }
+        identifierRangeAt(content, start, false)?.let { return it }
+        return TextRange.create(start, min(start + 1, content.length))
     }
 
     fun prepareCallHierarchy(

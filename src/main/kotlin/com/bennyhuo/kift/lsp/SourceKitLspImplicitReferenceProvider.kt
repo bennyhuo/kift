@@ -94,8 +94,8 @@ class SourceKitLspImplicitReferenceProvider : ImplicitReferenceProvider {
 
             val preferredLocations = SourceKitLspNavigation.preferRealSourceLocations(lspLocations)
             val highlightRange = resolveHighlightRange(doc, preferredLocations, offset, wordRange)
-            val isSelf = preferredLocations.size == 1 &&
-                SourceKitLspNavigation.isSelfLocation(vf, doc, highlightRange, preferredLocations.first())
+            val isSelf = preferredLocations.isNotEmpty() &&
+                preferredLocations.all { SourceKitLspNavigation.isSelfLocation(vf, doc, highlightRange, it) }
             val reverseKotlinSymbols = if (notDumb && CinteropReverseNavigation.isHeaderFile(vf)) {
                 CinteropReverseNavigation.resolveObjCDeclarationToKotlin(psiFile, offset)
                     ?.let { wrapPsiElements(project, it) }
@@ -107,7 +107,18 @@ class SourceKitLspImplicitReferenceProvider : ImplicitReferenceProvider {
                 return if (reverseKotlinSymbols.isNotEmpty()) {
                     SourceKitSymbolReference(psiFile, wordRange, reverseKotlinSymbols)
                 } else {
-                    null
+                    val declLine = preferredLocations.first().zeroBasedLine
+                    val summary = SourceKitLspNavigation.extractDeclarationSummary(vf, declLine, word)
+                    val locationText = SourceKitLspNavigation.relativeLocationString(project, vf, declLine)
+                    val declSymbol = SourceKitDeclarationSymbol(
+                        project = project,
+                        file = vf,
+                        symbolName = word,
+                        declarationOffset = highlightRange.startOffset,
+                        summary = summary,
+                        locationText = locationText
+                    )
+                    SourceKitSymbolReference(psiFile, highlightRange, listOf(declSymbol))
                 }
             }
 

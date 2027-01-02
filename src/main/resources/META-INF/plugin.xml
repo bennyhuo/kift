@@ -138,6 +138,8 @@
     <platform.lsp.integrationProvider implementation="com.bennyhuo.kift.lsp.SourceKitLspServerSupportProvider"/>
     <psi.implicitReferenceProvider id="KiftSourceKitReferenceProvider"
                                    implementation="com.bennyhuo.kift.lsp.SourceKitLspImplicitReferenceProvider"/>
+    <searcher forClass="com.intellij.find.usages.api.UsageSearchParameters"
+              implementationClass="com.bennyhuo.kift.lsp.SourceKitUsageSearcher"/>
     <fileType name="Kift Swift" language="KiftSwift" extensions="swiftinterface" implementationClass="com.bennyhuo.kift.lsp.SwiftFileType" fieldName="INSTANCE"/>
     <fileTypeOverrider implementation="com.bennyhuo.kift.lsp.SwiftFileType$Fallback" order="last"/>
     <lang.syntaxHighlighterFactory language="KiftSwift" implementationClass="com.bennyhuo.kift.lsp.SwiftFileType$BasicHighlighter"/>
@@ -146,6 +148,9 @@
     <fileBasedIndex implementation="com.bennyhuo.kift.bridge.KmpBridgeIndex"/>
     <configurationType implementation="com.bennyhuo.kift.run.XcodeAppRunConfigurationType"/>
     <configurationType implementation="com.bennyhuo.kift.run.XcodeTestRunConfigurationType"/>
+    <executor implementation="com.bennyhuo.kift.run.XcodeRunWithoutBuildExecutor"/>
+    <executor implementation="com.bennyhuo.kift.run.XcodeDebugWithoutBuildExecutor"/>
+    <programRunner implementation="com.bennyhuo.kift.run.XcodeAppRunWithoutBuildRunner"/>
     <programRunner implementation="com.bennyhuo.kift.run.XcodeAppDebugRunner"/>
     <executionTargetProvider implementation="com.bennyhuo.kift.run.AppleExecutionTargetProvider"/>
     <xdebugger.breakpointType implementation="com.bennyhuo.kift.debug.AppleLineBreakpointType"/>
@@ -233,7 +238,7 @@
             class="com.bennyhuo.kift.debug.InspectKotlinMemoryLayoutAction"
             text="Inspect Kotlin/Native Memory Layout…"
             description="Inspect byte offsets, padding, GC references, and Objective-C associated objects of a Kotlin/Native object"
-            icon="AllIcons.Debugger.MemoryView.Active">
+            icon="AllIcons.Debugger.Value">
       <add-to-group group-id="XDebugger.ValueGroup" anchor="last"/>
     </action>
     <action id="com.bennyhuo.kift.previewExportedObjCApi"

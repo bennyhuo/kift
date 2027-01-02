@@ -23,6 +23,7 @@ import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -64,6 +65,7 @@ class XcodeAppRunProfileState(
         val selectedDevice = (environment.executionTarget as? AppleExecutionTarget.DeviceTarget)?.device
         val extraArgs = splitCommandArgs(config.extraBuildArgs)
         val launchArgs = splitCommandArgs(config.launchArgs)
+        val skipBuild = environment.executor.id == XcodeRunWithoutBuildExecutor.EXECUTOR_ID
 
         return XcodeDeviceProcessHandler(
             project = environment.project,
@@ -73,7 +75,8 @@ class XcodeAppRunProfileState(
             configuration = configuration,
             selectedDevice = selectedDevice,
             extraBuildArgs = extraArgs,
-            launchArgs = launchArgs
+            launchArgs = launchArgs,
+            skipBuild = skipBuild
         )
     }
 
@@ -85,7 +88,8 @@ class XcodeAppRunProfileState(
         private val configuration: String,
         private val selectedDevice: AppleDeviceService.AppleDevice?,
         private val extraBuildArgs: List<String>,
-        private val launchArgs: List<String>
+        private val launchArgs: List<String>,
+        private val skipBuild: Boolean
     ) : ProcessHandler(), AppleLogSourceProcessHandler {
 
         private val cancelled = AtomicBoolean(false)
@@ -139,37 +143,53 @@ class XcodeAppRunProfileState(
             AppleDeviceService.getInstance().recordDeviceUsed(device)
 
             val workDir = entry.parent ?: entry
-            val reporter = XcodeBuildReporter(project, "Xcode Build: $scheme", workDir) {
-                destroyProcessImpl()
-            }
-            onReporterCreated(reporter)
-            reporter.start("Building $scheme ($configuration) for ${device.name}...")
-
             logSystem("Target workspace: $entry (scheme: $scheme, configuration: $configuration)\n")
             val kindLabel = if (device.isPhysical) "Physical Device" else "Simulator"
             logSystem("Target $kindLabel: ${device.displayLabel()} [${device.udid}]\n")
-            logSystem("Building scheme '$scheme' (see the Build tool window for structured progress & diagnostics)...\n")
 
-            val buildSettings = buildAndInstall(
-                xcodebuildPath = xcodebuildPath,
-                entry = entry,
-                scheme = scheme,
-                configuration = configuration,
-                device = device,
-                extraBuildArgs = extraBuildArgs,
-                reporter = reporter,
-                isCancelled = { cancelled.get() },
-                activeProcess = activeProcess,
-                logConsole = ::logSystem
-            ) ?: return if (cancelled.get()) 130 else 1
-
-            val warnings = reporter.parser.warningCount
-            val summary = if (warnings > 0) {
-                "Build & install succeeded ($warnings warning(s))"
+            val buildSettings = if (skipBuild) {
+                logSystem("Running scheme '$scheme' without building (reusing existing .app bundle)...\n")
+                prepareWithoutBuild(
+                    xcodebuildPath = xcodebuildPath,
+                    entry = entry,
+                    scheme = scheme,
+                    configuration = configuration,
+                    device = device,
+                    extraBuildArgs = extraBuildArgs,
+                    isCancelled = { cancelled.get() },
+                    activeProcess = activeProcess,
+                    logConsole = ::logSystem
+                ) ?: return if (cancelled.get()) 130 else 1
             } else {
-                "Build & install succeeded"
+                val reporter = XcodeBuildReporter(project, "Xcode Build: $scheme", workDir) {
+                    destroyProcessImpl()
+                }
+                onReporterCreated(reporter)
+                reporter.start("Building $scheme ($configuration) for ${device.name}...")
+                logSystem("Building scheme '$scheme' (see the Build tool window for structured progress & diagnostics)...\n")
+
+                val built = buildAndInstall(
+                    xcodebuildPath = xcodebuildPath,
+                    entry = entry,
+                    scheme = scheme,
+                    configuration = configuration,
+                    device = device,
+                    extraBuildArgs = extraBuildArgs,
+                    reporter = reporter,
+                    isCancelled = { cancelled.get() },
+                    activeProcess = activeProcess,
+                    logConsole = ::logSystem
+                ) ?: return if (cancelled.get()) 130 else 1
+
+                val warnings = reporter.parser.warningCount
+                val summary = if (warnings > 0) {
+                    "Build & install succeeded ($warnings warning(s))"
+                } else {
+                    "Build & install succeeded"
+                }
+                reporter.finishBuild(true, summary)
+                built
             }
-            reporter.finishBuild(true, summary)
 
             val launchCmd = if (device.isPhysical) {
                 logSystem("Launching ${buildSettings.bundleIdentifier} on ${device.name}...\n")
@@ -236,8 +256,48 @@ class XcodeAppRunProfileState(
         override fun getProcessInput(): OutputStream? = null
     }
 
+    internal data class BuildSettingsCacheKey(
+        val entry: String,
+        val scheme: String,
+        val configuration: String,
+        val destinationUdid: String,
+        val extraBuildArgs: List<String>
+    )
+
     companion object {
         private val NSLOG_PID_REGEX = Regex("\\[(\\d+):[0-9a-fA-Fx]+]")
+        private val buildSettingsCache = ConcurrentHashMap<BuildSettingsCacheKey, BuildSettings>()
+
+        internal fun makeCacheKey(
+            entry: Path,
+            scheme: String,
+            configuration: String,
+            destinationUdid: String,
+            extraBuildArgs: List<String>
+        ): BuildSettingsCacheKey = BuildSettingsCacheKey(
+            entry = entry.toAbsolutePath().normalize().toString(),
+            scheme = scheme,
+            configuration = configuration,
+            destinationUdid = destinationUdid,
+            extraBuildArgs = extraBuildArgs.toList()
+        )
+
+        internal fun lookupCachedBuildSettings(key: BuildSettingsCacheKey): BuildSettings? {
+            val cached = buildSettingsCache[key] ?: return null
+            if (Files.exists(cached.appPath)) {
+                return cached
+            }
+            buildSettingsCache.remove(key, cached)
+            return null
+        }
+
+        internal fun cacheBuildSettings(key: BuildSettingsCacheKey, settings: BuildSettings) {
+            buildSettingsCache[key] = settings
+        }
+
+        internal fun clearBuildSettingsCache() {
+            buildSettingsCache.clear()
+        }
 
         internal fun extractLaunchedPid(chunk: String, bundleIdentifier: String): Int? {
             for (line in chunk.lineSequence()) {
@@ -248,6 +308,53 @@ class XcodeAppRunProfileState(
                 NSLOG_PID_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
             }
             return null
+        }
+
+        /**
+         * Resolves a previously built `.app` bundle (from cache or `xcodebuild -showBuildSettings`)
+         * and installs it onto [device] without running `xcodebuild build`.
+         */
+        internal fun prepareWithoutBuild(
+            xcodebuildPath: String,
+            entry: Path,
+            scheme: String,
+            configuration: String,
+            device: AppleDeviceService.AppleDevice,
+            extraBuildArgs: List<String>,
+            isCancelled: () -> Boolean,
+            activeProcess: AtomicReference<Process?>,
+            logConsole: (String, Key<*>) -> Unit
+        ): BuildSettings? {
+            val workDir = entry.parent ?: entry
+            val cacheKey = makeCacheKey(entry, scheme, configuration, device.udid, extraBuildArgs)
+            val buildSettings = lookupCachedBuildSettings(cacheKey)?.also { cached ->
+                logConsole("Using cached app bundle: ${cached.appPath}\n", ProcessOutputTypes.SYSTEM)
+            } ?: run {
+                logConsole("Resolving existing build output via xcodebuild -showBuildSettings...\n", ProcessOutputTypes.SYSTEM)
+                val settingsArgs = buildXcodeBuildArgs(entry, scheme, configuration, device.udid, extraBuildArgs, "-showBuildSettings")
+                val settingsResult = runCaptureCommand(listOf(xcodebuildPath) + settingsArgs, workDir, 60L, activeProcess, isCancelled)
+                if (isCancelled()) return null
+                val parsed = if (settingsResult != null && settingsResult.exitCode == 0) {
+                    parseBuildSettings(settingsResult.stdout)
+                } else {
+                    null
+                }
+                if (parsed == null || !Files.exists(parsed.appPath)) {
+                    val expected = parsed?.appPath?.toString() ?: "unknown"
+                    val msg = "Built .app bundle not found ($expected). Run a normal Build/Run for scheme '$scheme' ($configuration) at least once before using Run/Debug Without Building."
+                    logConsole("$msg\n", ProcessOutputTypes.STDERR)
+                    return null
+                }
+                cacheBuildSettings(cacheKey, parsed)
+                logConsole("Found existing app bundle: ${parsed.appPath}\n", ProcessOutputTypes.SYSTEM)
+                parsed
+            }
+
+            return if (installBuiltApp(workDir, device, buildSettings, null, isCancelled, activeProcess, logConsole)) {
+                buildSettings
+            } else {
+                null
+            }
         }
 
         internal fun buildAndInstall(
@@ -305,21 +412,40 @@ class XcodeAppRunProfileState(
                 return null
             }
 
+            val cacheKey = makeCacheKey(entry, scheme, configuration, device.udid, extraBuildArgs)
+            cacheBuildSettings(cacheKey, buildSettings)
+
+            return if (installBuiltApp(workDir, device, buildSettings, reporter, isCancelled, activeProcess, logConsole)) {
+                buildSettings
+            } else {
+                null
+            }
+        }
+
+        private fun installBuiltApp(
+            workDir: Path,
+            device: AppleDeviceService.AppleDevice,
+            buildSettings: BuildSettings,
+            reporter: XcodeBuildReporter?,
+            isCancelled: () -> Boolean,
+            activeProcess: AtomicReference<Process?>,
+            logConsole: (String, Key<*>) -> Unit
+        ): Boolean {
             val installPhaseId = "phase:install"
             val installTitle = "Install ${buildSettings.fullProductName}"
-            reporter.startPhase(installPhaseId, installTitle)
+            reporter?.startPhase(installPhaseId, installTitle)
 
             if (!device.isPhysical) {
                 if (!device.isBooted) {
                     logConsole("Booting simulator ${device.name}...\n", ProcessOutputTypes.SYSTEM)
-                    reporter.log(installPhaseId, "Booting simulator ${device.name}...\n")
+                    reporter?.log(installPhaseId, "Booting simulator ${device.name}...\n")
                     runCaptureCommand(listOf("/usr/bin/xcrun", "simctl", "boot", device.udid), null, 30L, activeProcess, isCancelled)
                     runCaptureCommand(listOf("/usr/bin/xcrun", "simctl", "bootstatus", device.udid, "-b"), null, 60L, activeProcess, isCancelled)
                 }
                 if (isCancelled()) {
-                    reporter.finishPhase(installPhaseId, installTitle, false)
-                    reporter.finishBuild(false, "Build cancelled")
-                    return null
+                    reporter?.finishPhase(installPhaseId, installTitle, false)
+                    reporter?.finishBuild(false, "Build cancelled")
+                    return false
                 }
                 try {
                     // Launch the Simulator app paired with the active Xcode toolchain.
@@ -338,25 +464,28 @@ class XcodeAppRunProfileState(
                 buildSimulatorInstallArgs(device, buildSettings.appPath)
             }
             val installExit = runStreamingLines(installCmd, workDir, activeProcess, isCancelled) { line, isErr ->
-                reporter.log(installPhaseId, "$line\n", isErr)
+                reporter?.log(installPhaseId, "$line\n", isErr)
+                if (reporter == null && line.isNotBlank() && isErr) {
+                    logConsole("$line\n", ProcessOutputTypes.STDERR)
+                }
             }
             if (isCancelled()) {
-                reporter.finishPhase(installPhaseId, installTitle, false)
-                reporter.finishBuild(false, "Install cancelled")
-                return null
+                reporter?.finishPhase(installPhaseId, installTitle, false)
+                reporter?.finishBuild(false, "Install cancelled")
+                return false
             }
             if (installExit != 0) {
                 val targetDesc = if (device.isPhysical) "device" else "simulator"
                 val msg = "Failed to install ${buildSettings.appPath} onto $targetDesc ${device.udid} (exit $installExit)."
                 logConsole("$msg\n", ProcessOutputTypes.STDERR)
-                reporter.reportError(installPhaseId, "Install", msg)
-                reporter.finishPhase(installPhaseId, installTitle, false)
-                reporter.finishBuild(false, "Install failed")
-                return null
+                reporter?.reportError(installPhaseId, "Install", msg)
+                reporter?.finishPhase(installPhaseId, installTitle, false)
+                reporter?.finishBuild(false, "Install failed")
+                return false
             }
 
-            reporter.finishPhase(installPhaseId, installTitle, true)
-            return buildSettings
+            reporter?.finishPhase(installPhaseId, installTitle, true)
+            return true
         }
 
         internal fun runStreamingLines(
